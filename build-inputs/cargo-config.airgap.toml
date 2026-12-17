@@ -1,0 +1,16 @@
+# Air-gap cargo config: cryptography's sdist does NOT vendor its Rust crates.
+# On the high side, crates come from an internal crate mirror (a `cargo vendor`
+# tree curated on the low side and carried through the transfer gate, or a
+# sparse-registry mirror). Edit `registry` to the internal mirror URL.
+# Selected by `--build-arg AIRGAP=1` (see Containerfile).
+[source.crates-io]
+replace-with = "internal-mirror"
+
+[source.internal-mirror]
+registry = "sparse+https://crates.mirror.internal.example/index/"
+
+[net]
+offline = false
+
+[registries.internal-mirror]
+index = "sparse+https://crates.mirror.internal.example/index/"

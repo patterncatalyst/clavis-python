@@ -1,0 +1,79 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: await-buildrun
+spec:
+  description: >-
+    Wait for a BuildRun to finish. Succeeds only on Succeeded=True and a digest;
+    fails on Succeeded=False, a timeout, or any status it does not recognise.
+    Emits BUILT_REPO / BUILT_SHA, NOT IMAGE_URL / IMAGE_DIGEST: Tekton Chains
+    type-hints signable images by HasSuffix "IMAGE_URL" / "IMAGE_DIGEST", so an
+    image-named result here would be signed before the scan gate. Only the
+    post-gate emit-image task emits IMAGE_URL / IMAGE_DIGEST.
+  params:
+    - name: buildrun-name
+      type: string
+    - name: timeout-seconds
+      type: string
+      default: "1800"
+  results:
+    - name: BUILT_REPO
+      description: Image repository without tag or digest.
+    - name: BUILT_SHA
+      description: sha256:... digest from BuildRun .status.output.digest.
+  steps:
+    - name: await
+      image: quay.io/openshift/origin-cli@sha256:64ecbe0b472c5a311ce0a5f1606fdac1842aeaf1523c69e02ff7d15cf43cb5b9 # 4.22; mirror internally
+      env:
+        - name: BUILDRUN
+          value: $(params.buildrun-name)
+        - name: TIMEOUT
+          value: $(params.timeout-seconds)
+        - name: URL_PATH
+          value: $(results.BUILT_REPO.path)
+        - name: DIGEST_PATH
+          value: $(results.BUILT_SHA.path)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        deadline=$(( $(date +%s) + TIMEOUT ))
+        while :; do
+          status="$(oc get buildrun "$BUILDRUN" -o jsonpath='{.status.conditions[?(@.type=="Succeeded")].status}')"
+          reason="$(oc get buildrun "$BUILDRUN" -o jsonpath='{.status.conditions[?(@.type=="Succeeded")].reason}')"
+          case "$status" in
+            True)
+              break ;;
+            False)
+              echo "BuildRun $BUILDRUN failed: reason=$reason" >&2
+              oc get buildrun "$BUILDRUN" -o jsonpath='{.status.conditions[?(@.type=="Succeeded")].message}' >&2
+              exit 1 ;;
+            Unknown|"")
+              ;;
+            *)
+              echo "BuildRun $BUILDRUN has unrecognised Succeeded status '$status'; failing closed" >&2
+              exit 1 ;;
+          esac
+          if [ "$(date +%s)" -ge "$deadline" ]; then
+            echo "Timed out after ${TIMEOUT}s waiting for $BUILDRUN (status='$status' reason='$reason')" >&2
+            exit 1
+          fi
+          sleep 10
+        done
+        digest="$(oc get buildrun "$BUILDRUN" -o jsonpath='{.status.output.digest}')"
+        image="$(oc get buildrun "$BUILDRUN" -o jsonpath='{.status.buildSpec.output.image}')"
+        if [ -z "$image" ]; then
+          echo "BuildRun $BUILDRUN reported no output image" >&2
+          exit 1
+        fi
+        case "$digest" in
+          sha256:????????????????????????????????????????????????????????????????) ;;
+          *) echo "BuildRun $BUILDRUN succeeded but reported no valid digest ('$digest')" >&2; exit 1 ;;
+        esac
+        # Strip a trailing :tag (a colon in the last path segment) to leave a bare
+        # repository, without clobbering a registry port like host:5000/ns/img.
+        repo="${image%@*}"
+        last="${repo##*/}"
+        if [[ "$last" == *:* ]]; then repo="${repo%:*}"; fi
+        printf '%s' "$repo" > "$URL_PATH"
+        printf '%s' "$digest" > "$DIGEST_PATH"
+        echo "Built ${repo}@${digest}"

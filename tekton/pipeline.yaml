@@ -1,0 +1,75 @@
+# clavis-python pipeline: BuildRun -> await (digest) -> SBOM -> scan gate -> emit-image.
+# await-buildrun emits BUILT_REPO / BUILT_SHA (not image-named), so Tekton Chains
+# does not sign before the gate. Only emit-image, which runs AFTER the scan gate,
+# emits the IMAGE_URL / IMAGE_DIGEST that Chains signs (clavis-gitops S8). An image
+# that fails the gate is never signed.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: clavis-python
+spec:
+  params:
+    - name: build-name
+      type: string
+      default: clavis-python
+    - name: central-endpoint
+      type: string
+  workspaces:
+    - name: sbom
+    - name: registry-auth
+      optional: true
+  tasks:
+    - name: create-buildrun
+      taskRef:
+        name: create-buildrun
+      params:
+        - name: build-name
+          value: $(params.build-name)
+    - name: await-buildrun
+      runAfter: [create-buildrun]
+      taskRef:
+        name: await-buildrun
+      params:
+        - name: buildrun-name
+          value: $(tasks.create-buildrun.results.buildrun-name)
+    - name: syft-sbom
+      runAfter: [await-buildrun]
+      taskRef:
+        name: syft-sbom
+      params:
+        - name: image-url
+          value: $(tasks.await-buildrun.results.BUILT_REPO)
+        - name: image-digest
+          value: $(tasks.await-buildrun.results.BUILT_SHA)
+      workspaces:
+        - name: sbom
+          workspace: sbom
+        - name: registry-auth
+          workspace: registry-auth
+    - name: scan-gate
+      runAfter: [syft-sbom]
+      taskRef:
+        name: scan-gate
+      params:
+        - name: image-url
+          value: $(tasks.await-buildrun.results.BUILT_REPO)
+        - name: image-digest
+          value: $(tasks.await-buildrun.results.BUILT_SHA)
+        - name: central-endpoint
+          value: $(params.central-endpoint)
+    # Runs only after the gate passed. Chains signs the IMAGE_URL / IMAGE_DIGEST
+    # results of THIS task, so nothing is signed for an image that failed the scan.
+    - name: emit-image
+      runAfter: [scan-gate]
+      taskRef:
+        name: emit-image
+      params:
+        - name: image-url
+          value: $(tasks.await-buildrun.results.BUILT_REPO)
+        - name: image-digest
+          value: $(tasks.await-buildrun.results.BUILT_SHA)
+  results:
+    - name: IMAGE_URL
+      value: $(tasks.emit-image.results.IMAGE_URL)
+    - name: IMAGE_DIGEST
+      value: $(tasks.emit-image.results.IMAGE_DIGEST)

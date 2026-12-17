@@ -1,0 +1,43 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: scan-gate
+spec:
+  description: >-
+    Policy gate: `roxctl image check` against StackRox Central. In the air gap,
+    Central's Scanner V4 matches against the vulnerability DB that was uploaded
+    OFFLINE (no live feed); the gate result is only as fresh as that upload.
+    Fails the pipeline when a build-stage policy is violated (e.g. fixable CVEs).
+  params:
+    - name: image-url
+      type: string
+    - name: image-digest
+      type: string
+    - name: central-endpoint
+      type: string
+      description: host:port of StackRox Central (internal).
+    - name: central-token-secret
+      type: string
+      default: stackrox-roxctl-token
+      description: Secret with key `token` (API token with image-check permission).
+    - name: insecure-skip-tls-verify
+      type: string
+      default: "false"
+      description: Set "true" only for CRC's self-signed Central route.
+  steps:
+    - name: roxctl-image-check
+      image: quay.io/stackrox-io/roxctl@sha256:6bc5ddb2dc1453da6e24edf0f24cdf2417682d1c07a00a495e03e25820d9875e # 5.0.2, matches Central 5.0.2; mirror internally
+      env:
+        - name: ROX_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: $(params.central-token-secret)
+              key: token
+      args:
+        - image
+        - check
+        - --endpoint=$(params.central-endpoint)
+        - --image=$(params.image-url)@$(params.image-digest)
+        - --output=table
+        - --send-notifications=false
+        - --insecure-skip-tls-verify=$(params.insecure-skip-tls-verify)

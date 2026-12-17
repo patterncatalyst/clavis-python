@@ -1,0 +1,10 @@
+.venv
+.git
+tests
+observability
+docs
+shipwright
+tekton
+transfer
+deploy
+__pycache__

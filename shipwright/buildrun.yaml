@@ -1,0 +1,9 @@
+# Example BuildRun. The Tekton create-buildrun task generates these with
+# generateName; this file is the manual / `shp build run` equivalent.
+apiVersion: shipwright.io/v1beta1
+kind: BuildRun
+metadata:
+  generateName: clavis-python-
+spec:
+  build:
+    name: clavis-python
