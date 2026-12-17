@@ -20,6 +20,10 @@ spec:
       type: string
       default: stackrox-roxctl-token
       description: Secret with key `token` (API token with image-check permission).
+    - name: insecure-skip-tls-verify
+      type: string
+      default: "false"
+      description: Set "true" only for CRC's self-signed Central route.
   steps:
     - name: roxctl-image-check
       image: quay.io/stackrox-io/roxctl@sha256:6bc5ddb2dc1453da6e24edf0f24cdf2417682d1c07a00a495e03e25820d9875e # 5.0.2, matches Central 5.0.2; mirror internally
@@ -35,3 +39,5 @@ spec:
         - --endpoint=$(params.central-endpoint)
         - --image=$(params.image-url)@$(params.image-digest)
         - --output=table
+        - --send-notifications=false
+        - --insecure-skip-tls-verify=$(params.insecure-skip-tls-verify)

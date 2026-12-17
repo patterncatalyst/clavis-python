@@ -69,9 +69,11 @@ spec:
           sha256:????????????????????????????????????????????????????????????????) ;;
           *) echo "BuildRun $BUILDRUN succeeded but reported no valid digest ('$digest')" >&2; exit 1 ;;
         esac
-        # Strip any :tag so IMAGE_URL is a bare repository.
+        # Strip a trailing :tag (a colon in the last path segment) to leave a bare
+        # repository, without clobbering a registry port like host:5000/ns/img.
         repo="${image%@*}"
-        repo="${repo%:*}"
+        last="${repo##*/}"
+        if [[ "$last" == *:* ]]; then repo="${repo%:*}"; fi
         printf '%s' "$repo" > "$URL_PATH"
         printf '%s' "$digest" > "$DIGEST_PATH"
         echo "Built ${repo}@${digest}"

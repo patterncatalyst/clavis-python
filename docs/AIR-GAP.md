@@ -6,8 +6,8 @@ Production builds pull nothing from the public internet.
 |---|---|---|
 | Base images (by digest) | Internal registry | `registries.conf` mirror for `registry.access.redhat.com`; images carried with `oc mirror` v2 |
 | Python wheels and sdists | Internal flat PyPI mirror | `uv pip install --no-index --find-links $UV_FIND_LINKS --require-hashes` |
-| Build tools (maturin, setuptools, hatchling, uv) | Same mirror | Hash-pinned in `build/*.txt` |
-| Rust crates for `cryptography` | Internal crate mirror | `build/cargo-config.airgap.toml` |
+| Build tools (maturin, setuptools, hatchling, uv) | Same mirror | Hash-pinned in `build-inputs/*.txt` (staged to `build/` in the image) |
+| Rust crates for `cryptography` | Internal crate mirror | `build-inputs/cargo-config.airgap.toml` (staged to `build/` in the image) |
 
 Switches: `--build-arg AIRGAP=1 --build-arg UV_FIND_LINKS=<url>` (see `scripts/build-airgap.sh` and `shipwright/`).
 

@@ -14,7 +14,7 @@ The full build plan is in [`clavis-gitops/_plans/r00-plan.md`](https://github.co
 |---|---|
 | `src/clavis_python/` | FastAPI app: `/health`, `/crypto-selftest`, `/tls-selftest` |
 | `Containerfile` | UBI-only multi-stage build; `cryptography` built from source against system OpenSSL |
-| `build/` | Hash-pinned build tools, air-gap cargo config |
+| `build-inputs/` | Hash-pinned build tools, air-gap cargo config (committed; staged to `build/` in the image, as the bare `build/` is gitignored for output) |
 | `observability/` | Local Grafana LGTM (podman compose); see [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) |
 | `shipwright/`, `tekton/` | Air-gap build and pipeline manifests |
 | `transfer/` | Verified-transfer gate stub (full tooling is r01) |
