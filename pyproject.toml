@@ -1,0 +1,38 @@
+[project]
+name = "clavis-python"
+version = "0.1.0"
+description = "clavis air-gapped high-side FastAPI service (UBI 10, Python 3.14, system OpenSSL)"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.14"
+dependencies = [
+    "cryptography==51.0.1",
+    "fastapi==0.168.1",
+    "httpx==0.29.0",
+    "opentelemetry-distro==0.67b1",
+    "opentelemetry-exporter-otlp-proto-http==1.46.1",
+    "opentelemetry-instrumentation-fastapi==0.67b1",
+    "opentelemetry-instrumentation-httpx==0.67b1",
+    "uvicorn==0.58.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clavis_python"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

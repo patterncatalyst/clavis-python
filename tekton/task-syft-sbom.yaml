@@ -1,0 +1,32 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: syft-sbom
+spec:
+  description: >-
+    Generate a CycloneDX SBOM for image@digest with Syft (images in the INTERNAL
+    registry). Python dist-info metadata is what Scanner V4 later matches against.
+  params:
+    - name: image-url
+      type: string
+    - name: image-digest
+      type: string
+  workspaces:
+    - name: sbom
+      description: Receives sbom.cdx.json.
+    - name: registry-auth
+      description: Optional docker config.json for the internal registry.
+      optional: true
+  steps:
+    - name: syft
+      image: ghcr.io/anchore/syft@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 # v1.58.0; mirror internally
+      env:
+        - name: SYFT_CHECK_FOR_APP_UPDATE
+          value: "false"
+        - name: DOCKER_CONFIG
+          value: $(workspaces.registry-auth.path)
+      args:
+        - scan
+        - registry:$(params.image-url)@$(params.image-digest)
+        - -o
+        - cyclonedx-json=$(workspaces.sbom.path)/sbom.cdx.json

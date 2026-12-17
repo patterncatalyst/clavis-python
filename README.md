@@ -8,6 +8,21 @@ This repo is the Python side of clavis. It builds from mirrored inputs with no o
 
 The full build plan is in [`clavis-gitops/_plans/r00-plan.md`](https://github.com/patterncatalyst/clavis-gitops/blob/main/_plans/r00-plan.md).
 
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/clavis_python/` | FastAPI app: `/health`, `/crypto-selftest`, `/tls-selftest` |
+| `Containerfile` | UBI-only multi-stage build; `cryptography` built from source against system OpenSSL |
+| `build/` | Hash-pinned build tools, air-gap cargo config |
+| `observability/` | Local Grafana LGTM (podman compose); see [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) |
+| `shipwright/`, `tekton/` | Air-gap build and pipeline manifests |
+| `transfer/` | Verified-transfer gate stub (full tooling is r01) |
+| `deploy/base/` | Kustomize base, image by digest |
+| `docs/` | [`AIR-GAP.md`](docs/AIR-GAP.md), [`FIPS.md`](docs/FIPS.md), [`OBSERVABILITY.md`](docs/OBSERVABILITY.md), [`SURVEY.md`](docs/SURVEY.md) |
+
+Local check: `scripts/verify-local.sh` (builds online, runs the container, probes the endpoints).
+
 ## Pinned versions
 
 [`docs/SURVEY.md`](docs/SURVEY.md) records the tool, operator, and base-image pins this build uses.

@@ -1,0 +1,61 @@
+# clavis-python pipeline: BuildRun -> await (digest) -> SBOM -> scan gate.
+# IMAGE_URL / IMAGE_DIGEST come from await-buildrun (a TaskRun result), which is
+# what Tekton Chains reads to sign the image by digest (clavis-gitops S8).
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: clavis-python
+spec:
+  params:
+    - name: build-name
+      type: string
+      default: clavis-python
+    - name: central-endpoint
+      type: string
+  workspaces:
+    - name: sbom
+    - name: registry-auth
+      optional: true
+  tasks:
+    - name: create-buildrun
+      taskRef:
+        name: create-buildrun
+      params:
+        - name: build-name
+          value: $(params.build-name)
+    - name: await-buildrun
+      runAfter: [create-buildrun]
+      taskRef:
+        name: await-buildrun
+      params:
+        - name: buildrun-name
+          value: $(tasks.create-buildrun.results.buildrun-name)
+    - name: syft-sbom
+      taskRef:
+        name: syft-sbom
+      params:
+        - name: image-url
+          value: $(tasks.await-buildrun.results.IMAGE_URL)
+        - name: image-digest
+          value: $(tasks.await-buildrun.results.IMAGE_DIGEST)
+      workspaces:
+        - name: sbom
+          workspace: sbom
+        - name: registry-auth
+          workspace: registry-auth
+    - name: scan-gate
+      runAfter: [syft-sbom]
+      taskRef:
+        name: scan-gate
+      params:
+        - name: image-url
+          value: $(tasks.await-buildrun.results.IMAGE_URL)
+        - name: image-digest
+          value: $(tasks.await-buildrun.results.IMAGE_DIGEST)
+        - name: central-endpoint
+          value: $(params.central-endpoint)
+  results:
+    - name: IMAGE_URL
+      value: $(tasks.await-buildrun.results.IMAGE_URL)
+    - name: IMAGE_DIGEST
+      value: $(tasks.await-buildrun.results.IMAGE_DIGEST)

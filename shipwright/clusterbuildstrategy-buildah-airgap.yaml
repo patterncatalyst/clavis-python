@@ -1,0 +1,61 @@
+# Shipwright v0.20.0 ClusterBuildStrategy: buildah, UBI-only, air-gap.
+#
+# - The build runs `buildah build` against the repo Containerfile and passes
+#   the air-gap switches as --build-arg (AIRGAP=1, UV_FIND_LINKS) so the
+#   Containerfile resolves wheels with `--no-index --require-hashes` from the
+#   INTERNAL mirror only.
+# - Base images (referenced by digest in the Containerfile) resolve through the
+#   cluster/node registries.conf mirror to the internal registry. No public pulls.
+# - Managed push: the strategy writes an OCI layout to shp-output-directory and
+#   Shipwright pushes it, then reports the digest in .status.output.digest.
+# Validated as YAML only here; schema/CRD validation happens on a live cluster
+# with the Shipwright Builds operator (needs-CRC5).
+apiVersion: shipwright.io/v1beta1
+kind: ClusterBuildStrategy
+metadata:
+  name: buildah-airgap
+spec:
+  parameters:
+    - name: dockerfile
+      description: Containerfile path, relative to the source context.
+      type: string
+      default: Containerfile
+    - name: airgap
+      description: "1 = resolve everything from the internal mirror (--no-index --require-hashes)."
+      type: string
+      default: "1"
+    - name: uv-find-links
+      description: URL of the internal flat wheel/sdist mirror (hashes verified from uv.lock).
+      type: string
+    - name: storage-driver
+      type: string
+      default: vfs
+  steps:
+    - name: build
+      image: quay.io/buildah/stable@sha256:c355dc656257a3f0d2fcb0c894c283f598e00c2d5b761d3b238c290ce9ea32dd # v1.46.1; mirror this image internally
+      workingDir: $(params.shp-source-root)
+      imagePullPolicy: Always
+      securityContext:
+        capabilities:
+          add: ["SETFCAP"]
+      command: ["/bin/bash"]
+      args:
+        - -c
+        - |
+          set -euo pipefail
+          buildah --storage-driver="$(params.storage-driver)" build \
+            --format oci \
+            --file "$(params.shp-source-context)/$(params.dockerfile)" \
+            --build-arg "AIRGAP=$(params.airgap)" \
+            --build-arg "UV_FIND_LINKS=$(params.uv-find-links)" \
+            --tag "$(params.shp-output-image)" \
+            "$(params.shp-source-context)"
+          buildah --storage-driver="$(params.storage-driver)" push \
+            "$(params.shp-output-image)" "oci:$(params.shp-output-directory)"
+      resources:
+        limits:
+          cpu: "2"
+          memory: 4Gi
+        requests:
+          cpu: 500m
+          memory: 1Gi
