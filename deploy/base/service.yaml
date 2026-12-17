@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: clavis-python
+  labels:
+    app.kubernetes.io/name: clavis-python
+spec:
+  selector:
+    app.kubernetes.io/name: clavis-python
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

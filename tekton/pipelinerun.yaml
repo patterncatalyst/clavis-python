@@ -1,0 +1,18 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: clavis-python-
+spec:
+  pipelineRef:
+    name: clavis-python
+  params:
+    - name: central-endpoint
+      value: central.stackrox.svc:443
+  workspaces:
+    - name: sbom
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 1Gi

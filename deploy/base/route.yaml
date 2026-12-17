@@ -1,0 +1,16 @@
+# Placeholder Route (edge TLS). The host is assigned by the cluster router.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: clavis-python
+  labels:
+    app.kubernetes.io/name: clavis-python
+spec:
+  to:
+    kind: Service
+    name: clavis-python
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

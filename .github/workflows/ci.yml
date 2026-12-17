@@ -18,9 +18,56 @@ jobs:
           done
           jq -e . renovate.json >/dev/null
 
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.1"
+      - name: Lock is current, lint, test
+        run: |
+          uv lock --check
+          uv sync --frozen
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest -q
+      - name: Manifests parse and kustomize renders
+        run: |
+          for f in shipwright/*.yaml tekton/*.yaml deploy/base/*.yaml; do
+            yq e '.' "$f" >/dev/null
+          done
+          kubectl kustomize deploy/base >/dev/null
+      - name: Build inputs are committed, not gitignored (B2 guard)
+        run: |
+          # The Containerfile COPYs build-inputs/ into ./build/ and then reads
+          # build/<file> at RUN time. Every such file must be a committed,
+          # non-ignored file in build-inputs/, or a fresh clone drops it and the
+          # build fails. Check each file individually: a directory-only check
+          # passes even when a pattern like *.toml ignores one file, and a
+          # count>=1 check passes when only some files are tracked.
+          test -d build-inputs || { echo "build-inputs/ missing"; exit 1; }
+          grep -q 'COPY build-inputs/ ./build/' Containerfile || { echo "Containerfile no longer COPYs build-inputs/ to ./build/"; exit 1; }
+          rc=0
+          found=0
+          while IFS= read -r f; do
+            found=1
+            p="build-inputs/$f"
+            if ! git ls-files --error-unmatch "$p" >/dev/null 2>&1; then
+              echo "not committed: $p (Containerfile reads build/$f)"; rc=1; continue
+            fi
+            if git check-ignore -q "$p"; then
+              echo "gitignored: $p"; rc=1
+            fi
+          done < <(grep -oE 'build/[A-Za-z0-9._-]+\.[A-Za-z0-9]+' Containerfile | sed 's|^build/||' | sort -u)
+          [ "$found" -eq 1 ] || { echo "no build/<file> references found in Containerfile"; exit 1; }
+          exit $rc
+      - name: Shell scripts
+        run: shellcheck --severity=warning scripts/*.sh transfer/*.sh
+
   ci-ok:
     if: always()
-    needs: [scaffold]
+    needs: [scaffold, python]
     runs-on: ubuntu-latest
     steps:
       - name: All needed jobs succeeded or were skipped

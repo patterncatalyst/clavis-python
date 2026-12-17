@@ -1,0 +1,31 @@
+# Build for clavis-python. Source and output are INTERNAL (air-gap): replace
+# the example hostnames with the internal Git (e.g. Gitea) and registry.
+# The output image is pushed and consumed BY DIGEST (BuildRun .status.output.digest).
+apiVersion: shipwright.io/v1beta1
+kind: Build
+metadata:
+  name: clavis-python
+spec:
+  source:
+    type: Git
+    git:
+      url: https://git.internal.example/clavis/clavis-python.git
+      revision: main
+    contextDir: .
+  strategy:
+    name: buildah-airgap
+    kind: ClusterBuildStrategy
+  paramValues:
+    - name: dockerfile
+      value: Containerfile
+    - name: airgap
+      value: "1"
+    - name: uv-find-links
+      value: https://pypi.internal.example/flat/
+  output:
+    image: registry.internal.example/clavis/clavis-python:build
+    pushSecret: internal-registry-push
+  timeout: 30m
+  retention:
+    succeededLimit: 3
+    failedLimit: 3

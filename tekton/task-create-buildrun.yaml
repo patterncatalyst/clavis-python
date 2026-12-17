@@ -1,0 +1,33 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: create-buildrun
+spec:
+  description: Create a Shipwright BuildRun for an existing Build and return its name.
+  params:
+    - name: build-name
+      type: string
+  results:
+    - name: buildrun-name
+  steps:
+    - name: create
+      image: quay.io/openshift/origin-cli@sha256:64ecbe0b472c5a311ce0a5f1606fdac1842aeaf1523c69e02ff7d15cf43cb5b9 # 4.22; mirror internally
+      env:
+        - name: BUILD_NAME
+          value: $(params.build-name)
+        - name: RESULT_PATH
+          value: $(results.buildrun-name.path)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        name="$(oc create -o jsonpath='{.metadata.name}' -f - <<YAML
+        apiVersion: shipwright.io/v1beta1
+        kind: BuildRun
+        metadata:
+          generateName: ${BUILD_NAME}-
+        spec:
+          build:
+            name: ${BUILD_NAME}
+        YAML
+        )"
+        printf '%s' "$name" | tee "$RESULT_PATH"
