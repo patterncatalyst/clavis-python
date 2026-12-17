@@ -1,6 +1,8 @@
-# clavis-python pipeline: BuildRun -> await (digest) -> SBOM -> scan gate.
-# IMAGE_URL / IMAGE_DIGEST come from await-buildrun (a TaskRun result), which is
-# what Tekton Chains reads to sign the image by digest (clavis-gitops S8).
+# clavis-python pipeline: BuildRun -> await (digest) -> SBOM -> scan gate -> emit-image.
+# await-buildrun emits BUILT_REPO / BUILT_SHA (not image-named), so Tekton Chains
+# does not sign before the gate. Only emit-image, which runs AFTER the scan gate,
+# emits the IMAGE_URL / IMAGE_DIGEST that Chains signs (clavis-gitops S8). An image
+# that fails the gate is never signed.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -31,13 +33,14 @@ spec:
         - name: buildrun-name
           value: $(tasks.create-buildrun.results.buildrun-name)
     - name: syft-sbom
+      runAfter: [await-buildrun]
       taskRef:
         name: syft-sbom
       params:
         - name: image-url
-          value: $(tasks.await-buildrun.results.IMAGE_URL)
+          value: $(tasks.await-buildrun.results.BUILT_REPO)
         - name: image-digest
-          value: $(tasks.await-buildrun.results.IMAGE_DIGEST)
+          value: $(tasks.await-buildrun.results.BUILT_SHA)
       workspaces:
         - name: sbom
           workspace: sbom
@@ -49,13 +52,24 @@ spec:
         name: scan-gate
       params:
         - name: image-url
-          value: $(tasks.await-buildrun.results.IMAGE_URL)
+          value: $(tasks.await-buildrun.results.BUILT_REPO)
         - name: image-digest
-          value: $(tasks.await-buildrun.results.IMAGE_DIGEST)
+          value: $(tasks.await-buildrun.results.BUILT_SHA)
         - name: central-endpoint
           value: $(params.central-endpoint)
+    # Runs only after the gate passed. Chains signs the IMAGE_URL / IMAGE_DIGEST
+    # results of THIS task, so nothing is signed for an image that failed the scan.
+    - name: emit-image
+      runAfter: [scan-gate]
+      taskRef:
+        name: emit-image
+      params:
+        - name: image-url
+          value: $(tasks.await-buildrun.results.BUILT_REPO)
+        - name: image-digest
+          value: $(tasks.await-buildrun.results.BUILT_SHA)
   results:
     - name: IMAGE_URL
-      value: $(tasks.await-buildrun.results.IMAGE_URL)
+      value: $(tasks.emit-image.results.IMAGE_URL)
     - name: IMAGE_DIGEST
-      value: $(tasks.await-buildrun.results.IMAGE_DIGEST)
+      value: $(tasks.emit-image.results.IMAGE_DIGEST)

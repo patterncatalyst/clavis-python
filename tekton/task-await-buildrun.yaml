@@ -6,7 +6,10 @@ spec:
   description: >-
     Wait for a BuildRun to finish. Succeeds only on Succeeded=True and a digest;
     fails on Succeeded=False, a timeout, or any status it does not recognise.
-    Emits IMAGE_URL / IMAGE_DIGEST, the result names Tekton Chains signs.
+    Emits BUILT_REPO / BUILT_SHA, NOT IMAGE_URL / IMAGE_DIGEST: Tekton Chains
+    type-hints signable images by HasSuffix "IMAGE_URL" / "IMAGE_DIGEST", so an
+    image-named result here would be signed before the scan gate. Only the
+    post-gate emit-image task emits IMAGE_URL / IMAGE_DIGEST.
   params:
     - name: buildrun-name
       type: string
@@ -14,9 +17,9 @@ spec:
       type: string
       default: "1800"
   results:
-    - name: IMAGE_URL
+    - name: BUILT_REPO
       description: Image repository without tag or digest.
-    - name: IMAGE_DIGEST
+    - name: BUILT_SHA
       description: sha256:... digest from BuildRun .status.output.digest.
   steps:
     - name: await
@@ -27,9 +30,9 @@ spec:
         - name: TIMEOUT
           value: $(params.timeout-seconds)
         - name: URL_PATH
-          value: $(results.IMAGE_URL.path)
+          value: $(results.BUILT_REPO.path)
         - name: DIGEST_PATH
-          value: $(results.IMAGE_DIGEST.path)
+          value: $(results.BUILT_SHA.path)
       script: |
         #!/bin/bash
         set -euo pipefail

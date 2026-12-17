@@ -37,7 +37,10 @@ RUN dnf install -y --setopt=install_weak_deps=False \
     && dnf clean all
 
 WORKDIR /app
-COPY build/ ./build/
+# Build inputs live in build-inputs/ in the repo (the bare name build/ is
+# gitignored for build output, so committing inputs there would silently drop
+# them on a fresh clone). They are staged to ./build/ inside the image.
+COPY build-inputs/ ./build/
 
 # Bootstrap uv from a hash-pinned requirement (no unhashed tool installs).
 # The UV_INDEX_FLAGS are resolved per mode below.

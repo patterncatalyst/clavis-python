@@ -38,6 +38,19 @@ jobs:
             yq e '.' "$f" >/dev/null
           done
           kubectl kustomize deploy/base >/dev/null
+      - name: Build inputs are committed, not gitignored (B2 guard)
+        run: |
+          # The Containerfile COPYs build-inputs/ into the image. If those files
+          # are untracked or gitignored, a fresh clone drops them and the build
+          # fails. Keep them committed; the bare name build/ stays gitignored for
+          # build output only.
+          test -d build-inputs || { echo "build-inputs/ missing"; exit 1; }
+          n=$(git ls-files build-inputs | wc -l)
+          [ "$n" -ge 1 ] || { echo "no tracked files under build-inputs/"; exit 1; }
+          if git check-ignore -q build-inputs; then
+            echo "build-inputs/ is gitignored — inputs would be dropped on clone"; exit 1
+          fi
+          grep -q 'COPY build-inputs/' Containerfile || { echo "Containerfile no longer COPYs build-inputs/"; exit 1; }
       - name: Shell scripts
         run: shellcheck --severity=warning scripts/*.sh transfer/*.sh
 

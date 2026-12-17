@@ -16,7 +16,7 @@ How the air-gap constraints are enforced:
   hash-checked.
 - Base images are referenced by digest. Nodes resolve `registry.access.redhat.com` to the
   internal registry through a `registries.conf` mirror entry.
-- `cryptography` needs Rust crates from an internal crate mirror (`build/cargo-config.airgap.toml`).
+- `cryptography` needs Rust crates from an internal crate mirror (`build-inputs/cargo-config.airgap.toml`, staged to `build/` in the image).
 - The build output is consumed by digest, read from `BuildRun.status.output.digest`.
 
 Validation status: YAML parses locally. CRD schema validation needs a live cluster with the

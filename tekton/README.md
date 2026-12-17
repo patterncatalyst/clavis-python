@@ -3,17 +3,19 @@
 Tekton (OpenShift Pipelines) v1 resources that sequence the Shipwright build with SBOM and a scan gate.
 
 ```
-create-buildrun -> await-buildrun -> syft-sbom -> scan-gate
-                        |
-                        +-> IMAGE_URL / IMAGE_DIGEST  (read by Tekton Chains)
+create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
+                        |                                           |
+                   BUILT_REPO / BUILT_SHA              IMAGE_URL / IMAGE_DIGEST
+                   (not signed by Chains)               (read by Tekton Chains)
 ```
 
 | File | Role |
 |---|---|
 | `task-create-buildrun.yaml` | Creates a `BuildRun` from the `Build`; returns its name |
-| `task-await-buildrun.yaml` | Polls the `BuildRun`. Fails on `Succeeded=False`, timeout, an unknown status, or a missing/invalid digest. Emits `IMAGE_URL` and `IMAGE_DIGEST` |
+| `task-await-buildrun.yaml` | Polls the `BuildRun`. Fails on `Succeeded=False`, timeout, an unknown status, or a missing/invalid digest. Emits `BUILT_REPO` and `BUILT_SHA` (not image-named, so Chains does not sign before the gate) |
 | `task-syft-sbom.yaml` | Syft CycloneDX SBOM for `image@digest` from the internal registry |
 | `task-scan-gate.yaml` | `roxctl image check` against Central; fails the run on a policy violation |
+| `task-emit-image.yaml` | Runs only after the gate; re-publishes `IMAGE_URL` / `IMAGE_DIGEST` for Chains to sign |
 | `pipeline.yaml` / `pipelinerun.yaml` | Wiring and an example run |
 
 ## Air-gap notes
@@ -22,8 +24,10 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate
   point the nodes' `registries.conf` at it.
 - The scan gate runs against Scanner V4's vulnerability database as uploaded offline. A result is
   only as current as the last upload. Record the upload date next to each gate result.
-- Chains signing and storage are configured in `clavis-gitops`, not here. This pipeline only exposes
-  the `IMAGE_URL` / `IMAGE_DIGEST` results that Chains needs.
+- Chains signing and storage are configured in `clavis-gitops`, not here. Chains type-hints signable
+  images by matching result names with `HasSuffix "IMAGE_URL"` / `"IMAGE_DIGEST"`, so the build task
+  (`await-buildrun`) emits `BUILT_REPO` / `BUILT_SHA` instead, and only the post-gate `emit-image`
+  task exposes `IMAGE_URL` / `IMAGE_DIGEST`. An image that fails the scan gate is never signed.
 - The pipeline needs RBAC to create and get `BuildRun`s, and a Secret `stackrox-roxctl-token`
   (key `token`). Neither is stored in this repo.
 
