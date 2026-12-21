@@ -5,7 +5,7 @@ metadata:
 spec:
   description: >-
     Re-publish the gated image reference as IMAGE_URL / IMAGE_DIGEST. Tekton
-    Chains (configured in clavis-gitops S8) type-hints and signs these result
+    Chains (configured in clavis-gitops) type-hints and signs these result
     names, so this task must run only after the scan gate passes. The build task
     (await-buildrun) deliberately emits BUILT_REPO / BUILT_SHA instead, which
     Chains does not match, so nothing is signed before the gate.

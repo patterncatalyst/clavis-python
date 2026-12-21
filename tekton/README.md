@@ -25,8 +25,8 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
 - The scan gate runs against Scanner V4's vulnerability database as uploaded offline. A result is
   only as current as the last upload. Record the upload date next to each gate result.
 - `roxctl image check` exits 0 when no enforced build-stage policy exists, so the gate fails OPEN
-  if Central is unconfigured. Enforcement is configured in `clavis-gitops` (S9); treat an enforced
-  build-stage policy set to "fail the build" as a hard dependency of S8 signing. An in-pipeline
+  if Central is unconfigured. Enforcement is configured in `clavis-gitops`; treat an enforced
+  build-stage policy set to "fail the build" as a hard dependency of signing. An in-pipeline
   preflight that asserts such a policy exists is tracked for a later iteration (needs a live cluster).
 - Chains signing and storage are configured in `clavis-gitops`, not here. Chains type-hints signable
   images by matching result names with `HasSuffix "IMAGE_URL"` / `"IMAGE_DIGEST"`, so the build task

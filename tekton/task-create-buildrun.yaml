@@ -7,6 +7,13 @@ spec:
   params:
     - name: build-name
       type: string
+    - name: service-account
+      type: string
+      description: >-
+        ServiceAccount the build pod runs as. On the high side this is the
+        least-privilege clavis-builder, not the namespace's `pipeline` SA
+        (which holds ClusterRole edit).
+      default: clavis-builder
   results:
     - name: buildrun-name
   steps:
@@ -15,11 +22,18 @@ spec:
       env:
         - name: BUILD_NAME
           value: $(params.build-name)
+        - name: SERVICE_ACCOUNT
+          value: $(params.service-account)
         - name: RESULT_PATH
           value: $(results.buildrun-name.path)
       script: |
         #!/bin/bash
         set -euo pipefail
+        # Parameters arrive through env vars and are validated as DNS labels
+        # before they reach the YAML, so a hostile value cannot inject fields.
+        for v in "$BUILD_NAME" "$SERVICE_ACCOUNT"; do
+          [[ "$v" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || { echo "invalid name: $v" >&2; exit 1; }
+        done
         name="$(oc create -o jsonpath='{.metadata.name}' -f - <<YAML
         apiVersion: shipwright.io/v1beta1
         kind: BuildRun
@@ -28,6 +42,7 @@ spec:
         spec:
           build:
             name: ${BUILD_NAME}
+          serviceAccount: ${SERVICE_ACCOUNT}
         YAML
         )"
         printf '%s' "$name" | tee "$RESULT_PATH"
