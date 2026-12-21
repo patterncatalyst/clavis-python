@@ -21,7 +21,7 @@
 #   The runtime check is GET /crypto-selftest (libcrypto path + version).
 
 # ── Stage 1: build (needs a compiler and Rust; never shipped) ───────────────
-FROM registry.access.redhat.com/ubi10/ubi@sha256:0edef6e6b251ed736c36d5d323c8032feddda439a6159a68ff5e6400e04394b8 AS build
+FROM registry.access.redhat.com/ubi10/ubi@sha256:7494c76b006644073236523ae5c1f5fb45755746848438ea614460fab0094767 AS build
 
 # Internal PyPI mirror (simple index) for production. Empty = public index
 # (LOCAL verification only). When AIRGAP=1 the build uses --no-index and
@@ -90,7 +90,7 @@ RUN set -eu; \
     /opt/uv/bin/uv pip uninstall --python $VENV_PY maturin setuptools hatchling pathspec pluggy tomlkit trove-classifiers
 
 # ── Stage 2: runtime (no compiler, no Rust) ─────────────────────────────────
-FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:2663163ad0282a82cb989c3ae2d296fb01fe748ff2d65b257d31a78037eedd7f
+FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
 
 # A venv is not relocatable: it was built at /app/.venv and runs there.
 COPY --from=build --chown=1001:0 /app/.venv /app/.venv
