@@ -38,4 +38,4 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
 ## Validation status
 
 YAML parses locally. Schema validation and execution need OpenShift Pipelines, the Shipwright
-Builds operator, and StackRox on a live cluster (needs-CRC5).
+Builds operator, and StackRox on a live cluster; none has run yet.

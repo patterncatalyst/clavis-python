@@ -4,12 +4,29 @@
 #   the air-gap switches as --build-arg (AIRGAP=1, UV_FIND_LINKS) so the
 #   Containerfile resolves wheels with `--no-index --require-hashes` from the
 #   INTERNAL mirror only.
-# - Base images (referenced by digest in the Containerfile) resolve through the
-#   cluster/node registries.conf mirror to the internal registry. No public pulls.
+# - Base-image gate, enforced by buildah itself rather than by parsing the
+#   Containerfile: the step checks that its storage starts empty, then pulls
+#   each image in `approved-base-images` (registry references pinned by digest,
+#   set on the Build) into it. It then builds with `--pull=never` and a
+#   signature policy that rejects every transport. buildah resolves FROM,
+#   COPY --from, RUN --mount from= and stage names with its own parser, and can
+#   only use what is already in local storage: the approved set. File
+#   transports in the source tree (oci-archive:, oci:, dir:, docker-archive:)
+#   are refused by the policy. tests/test_base_gate.sh runs the same block with
+#   the pinned buildah image.
+# - The approved list is trusted only because it cannot be changed from below.
+#   The build never applies its own Build: shipwright/build.yaml takes effect
+#   when someone with rights in the high-side namespace applies it, so review
+#   of that file is the control. The clavis-gitops admission policies stop a
+#   BuildRun from overriding parameters, env, source or output, and stop a
+#   high-side Build from naming another strategy.
+# - The pull runs inside the build pod, so it uses the step image's own
+#   registries.conf, not the node's mirror configuration. Under the high-side
+#   egress policy only the internal registry is reachable, so an air-gapped run
+#   needs the approved images mirrored there and a registries.conf that maps
+#   the public names to that mirror. Not yet run on a cluster.
 # - Managed push: the strategy writes an OCI layout to shp-output-directory and
 #   Shipwright pushes it, then reports the digest in .status.output.digest.
-# Validated as YAML only here; schema/CRD validation happens on a live cluster
-# with the Shipwright Builds operator (needs-CRC5).
 apiVersion: shipwright.io/v1beta1
 kind: ClusterBuildStrategy
 metadata:
@@ -28,30 +45,72 @@ spec:
       description: URL of the internal flat wheel/sdist mirror (hashes verified from uv.lock).
       type: string
     - name: storage-driver
+      description: buildah storage driver (vfs needs no fuse device in the pod).
       type: string
       default: vfs
+    - name: approved-base-images
+      description: >-
+        Space-separated registry references pinned by digest
+        (host/path[:tag]@sha256:...). The only images the build can use.
+      type: string
   steps:
     - name: build
-      image: quay.io/buildah/stable@sha256:c355dc656257a3f0d2fcb0c894c283f598e00c2d5b761d3b238c290ce9ea32dd # v1.46.1; mirror this image internally
+      image: quay.io/buildah/stable:v1.46.1-immutable@sha256:12132e724a8a5c7e6970c3fced03f3db6c8077d9afa08803df274df4cf3de846 # the -immutable tag is not rebuilt nightly, so the digest stays pullable; mirror this image internally
       workingDir: $(params.shp-source-root)
       imagePullPolicy: Always
       securityContext:
         capabilities:
           add: ["SETFCAP"]
+      env:
+        - name: STORAGE_DRIVER
+          value: $(params.storage-driver)
+        - name: APPROVED_BASES
+          value: $(params.approved-base-images)
+        - name: CONTAINERFILE
+          value: $(params.shp-source-context)/$(params.dockerfile)
+        - name: CONTEXT
+          value: $(params.shp-source-context)
+        - name: AIRGAP
+          value: $(params.airgap)
+        - name: UV_FIND_LINKS
+          value: $(params.uv-find-links)
+        - name: OUTPUT_TAG
+          value: $(params.shp-output-image)
+        - name: OUTPUT_DIR
+          value: $(params.shp-output-directory)
       command: ["/bin/bash"]
       args:
         - -c
         - |
+          # BEGIN base-gate (extracted by tests/test_base_gate.sh)
           set -euo pipefail
-          buildah --storage-driver="$(params.storage-driver)" build \
-            --format oci \
-            --file "$(params.shp-source-context)/$(params.dockerfile)" \
-            --build-arg "AIRGAP=$(params.airgap)" \
-            --build-arg "UV_FIND_LINKS=$(params.uv-find-links)" \
-            --tag "$(params.shp-output-image)" \
-            "$(params.shp-source-context)"
-          buildah --storage-driver="$(params.storage-driver)" push \
-            "$(params.shp-output-image)" "oci:$(params.shp-output-directory)"
+          b() { buildah --storage-driver="$STORAGE_DRIVER" "$@"; }
+          policy_dir=${TMPDIR:-/tmp}
+          # Pull policy: registry (docker transport) only; the digest pins the content.
+          printf '%s' '{"default":[{"type":"reject"}],"transports":{"docker":{"":[{"type":"insecureAcceptAnything"}]}}}' >"$policy_dir/clavis-pull-policy.json"
+          # Build policy: reject every transport, so nothing new can enter storage.
+          printf '%s' '{"default":[{"type":"reject"}]}' >"$policy_dir/clavis-build-policy.json"
+          # host must be dotted or localhost, so a bare name never falls back to docker.io
+          ref_re='^(localhost|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?@sha256:[0-9a-f]{64}$'
+          # Only images pulled below may be in storage, including any additional image stores.
+          b images --quiet >"$policy_dir/clavis-images"
+          [[ ! -s "$policy_dir/clavis-images" ]] || { echo "build storage is not empty; refusing to build" >&2; exit 1; }
+          set -f
+          n=0
+          for ref in $APPROVED_BASES; do
+            [[ "$ref" =~ $ref_re ]] || { echo "approved-base-images: '$ref' is not a registry reference pinned by digest" >&2; exit 1; }
+            echo "pulling approved base $ref"
+            b pull --quiet --signature-policy "$policy_dir/clavis-pull-policy.json" "docker://$ref" >/dev/null
+            (( ++n ))
+          done
+          set +f
+          (( n > 0 )) || { echo "approved-base-images is empty" >&2; exit 1; }
+          b build --pull=never --signature-policy "$policy_dir/clavis-build-policy.json" \
+            --format oci --file "$CONTAINERFILE" \
+            --build-arg "AIRGAP=$AIRGAP" --build-arg "UV_FIND_LINKS=$UV_FIND_LINKS" \
+            --tag "$OUTPUT_TAG" "$CONTEXT"
+          # END base-gate
+          b push "$OUTPUT_TAG" "oci:$OUTPUT_DIR"
       resources:
         limits:
           cpu: "2"

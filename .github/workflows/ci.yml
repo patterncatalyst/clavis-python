@@ -38,7 +38,7 @@ jobs:
             yq e '.' "$f" >/dev/null
           done
           kubectl kustomize deploy/base >/dev/null
-      - name: Build inputs are committed, not gitignored (B2 guard)
+      - name: Build inputs are committed, not gitignored
         run: |
           # The Containerfile COPYs build-inputs/ into ./build/ and then reads
           # build/<file> at RUN time. Every such file must be a committed,
@@ -63,11 +63,25 @@ jobs:
           [ "$found" -eq 1 ] || { echo "no build/<file> references found in Containerfile"; exit 1; }
           exit $rc
       - name: Shell scripts
-        run: shellcheck --severity=warning scripts/*.sh transfer/*.sh
+        run: shellcheck --severity=warning scripts/*.sh transfer/*.sh tests/*.sh
+
+  base-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Base-image gate, run in the strategy's pinned buildah image
+        run: |
+          # The same image and buildah version the cluster runs. Rootful podman,
+          # so no user-namespace change on the runner. /tmp is a volume because
+          # buildah cannot overlay-mount a build context that sits on overlayfs.
+          img=$(yq '.spec.steps[] | select(.name == "build") | .image' shipwright/clusterbuildstrategy-buildah-airgap.yaml)
+          run() { sudo podman run --rm --privileged -v /tmp -v "$PWD:/w" -v "$(command -v yq):/usr/local/bin/yq:ro" -w /w "$img" tests/test_base_gate.sh; }
+          # The test pulls from registry.access.redhat.com; one retry absorbs a registry blip.
+          run || { echo "retrying once"; run; }
 
   ci-ok:
     if: always()
-    needs: [scaffold, python]
+    needs: [scaffold, python, base-gate]
     runs-on: ubuntu-latest
     steps:
       - name: All needed jobs succeeded or were skipped
