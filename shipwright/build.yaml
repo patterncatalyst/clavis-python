@@ -22,6 +22,12 @@ spec:
       value: "1"
     - name: uv-find-links
       value: https://pypi.internal.example/flat/
+    # Approved base images (see docs/SURVEY.md): the only images the build can
+    # use. The strategy pulls these by digest, then builds with --pull=never.
+    - name: approved-base-images
+      value: >-
+        registry.access.redhat.com/ubi10/ubi@sha256:7494c76b006644073236523ae5c1f5fb45755746848438ea614460fab0094767
+        registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
   output:
     image: registry.internal.example/clavis/clavis-python:build
     pushSecret: internal-registry-push

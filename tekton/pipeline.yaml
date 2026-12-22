@@ -1,7 +1,7 @@
 # clavis-python pipeline: BuildRun -> await (digest) -> SBOM -> scan gate -> emit-image.
 # await-buildrun emits BUILT_REPO / BUILT_SHA (not image-named), so Tekton Chains
 # does not sign before the gate. Only emit-image, which runs AFTER the scan gate,
-# emits the IMAGE_URL / IMAGE_DIGEST that Chains signs (clavis-gitops S8). An image
+# emits the IMAGE_URL / IMAGE_DIGEST that Chains signs (configured in clavis-gitops). An image
 # that fails the gate is never signed.
 apiVersion: tekton.dev/v1
 kind: Pipeline
@@ -12,6 +12,9 @@ spec:
     - name: build-name
       type: string
       default: clavis-python
+    - name: build-service-account
+      type: string
+      default: clavis-builder
     - name: central-endpoint
       type: string
   workspaces:
@@ -25,6 +28,8 @@ spec:
       params:
         - name: build-name
           value: $(params.build-name)
+        - name: service-account
+          value: $(params.build-service-account)
     - name: await-buildrun
       runAfter: [create-buildrun]
       taskRef:

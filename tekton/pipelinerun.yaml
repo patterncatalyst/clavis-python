@@ -5,6 +5,9 @@ metadata:
 spec:
   pipelineRef:
     name: clavis-python
+  # Least-privilege identity from clavis-gitops infrastructure/rbac-highside.yaml.
+  taskRunTemplate:
+    serviceAccountName: clavis-builder
   params:
     - name: central-endpoint
       value: central.stackrox.svc:443

@@ -7,3 +7,4 @@ metadata:
 spec:
   build:
     name: clavis-python
+  serviceAccount: clavis-builder

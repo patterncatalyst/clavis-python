@@ -1,6 +1,6 @@
 # Local Grafana LGTM (Loki, Grafana, Tempo, Mimir + OTel Collector) for clavis-python.
 # LOCAL DEVELOPMENT ONLY. The air-gapped cluster uses the in-cluster collector +
-# grafana/otel-lgtm from clavis-gitops (S10); this stack is not part of the
+# grafana/otel-lgtm from clavis-gitops; this stack is not part of the
 # high-side build. Anonymous Grafana admin is for local demos only.
 #
 #   podman compose -f observability/compose.yaml up -d

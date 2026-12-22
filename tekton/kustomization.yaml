@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - task-create-buildrun.yaml
+  - task-await-buildrun.yaml
+  - task-syft-sbom.yaml
+  - task-scan-gate.yaml
+  - task-emit-image.yaml
+  - pipeline.yaml

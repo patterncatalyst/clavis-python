@@ -28,4 +28,4 @@ curate inputs  ->  bundle + checksums  -> verify on ingest -> internal PyPI / cr
 
 ## Reference
 
-`zero-cve-hummingbird-showroom/scripts/mirror-python-trixie.sh` shows the single-image mirror shape this gate generalises: pre-flight checks, `--dry-run`, pull, tag, push, verify by digest. `verify-bundle.sh` here follows the same conventions.
+A single-image mirror script from a sibling supply-chain showroom shows the shape this gate generalises: pre-flight checks, `--dry-run`, pull, tag, push, verify by digest. `verify-bundle.sh` here follows the same conventions.
