@@ -32,8 +32,14 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
   images by matching result names with `HasSuffix "IMAGE_URL"` / `"IMAGE_DIGEST"`, so the build task
   (`await-buildrun`) emits `BUILT_REPO` / `BUILT_SHA` instead, and only the post-gate `emit-image`
   task exposes `IMAGE_URL` / `IMAGE_DIGEST`. An image that fails the scan gate is never signed.
-- The pipeline needs RBAC to create and get `BuildRun`s, and a Secret `stackrox-roxctl-token`
-  (key `token`). Neither is stored in this repo.
+- The pipeline needs RBAC to create and get `BuildRun`s, a Secret `stackrox-roxctl-token`
+  (key `token`) and a ConfigMap `stackrox-central-ca` (key `ca.pem`, Central's CA, which
+  roxctl verifies TLS against). None is stored in this repo; clavis-gitops
+  `stackrox/bootstrap.sh` creates the Secret and the ConfigMap, with one token per lane.
+- The optional `registry-auth` workspace is bound to a Secret `clavis-registry-auth`, which the
+  Syft task uses to read and push to the internal registry. clavis-gitops
+  `infrastructure/registry-auth.sh` creates it from a token for the lane's build ServiceAccount
+  (`clavis-builder`). The token expires: re-run the script to rotate it.
 
 ## Validation status
 
