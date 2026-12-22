@@ -26,7 +26,8 @@ spec:
       description: ConfigMap with key `ca.pem`, Central's CA; roxctl verifies TLS against it.
   steps:
     - name: roxctl-image-check
-      image: quay.io/stackrox-io/roxctl@sha256:6bc5ddb2dc1453da6e24edf0f24cdf2417682d1c07a00a495e03e25820d9875e # 5.0.2, matches Central 5.0.2; mirror internally
+      image: registry.redhat.io/advanced-cluster-security/rhacs-roxctl-rhel9@sha256:a21ca54eb85b3847852d7f7e80fe71e623d45d9e1fb267f992cdb005e8907ed4 # Red Hat roxctl 5.0.2, matches Central 5.0.2; mirror internally
+      command: ["roxctl"]
       env:
         - name: ROX_API_TOKEN
           valueFrom:

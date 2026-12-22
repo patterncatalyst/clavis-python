@@ -19,12 +19,13 @@ spec:
       optional: true
   steps:
     - name: syft
-      image: ghcr.io/anchore/syft@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03 # v1.58.0; mirror internally
+      image: image-registry.openshift-image-registry.svc:5000/clavis-tools/syft@sha256:59670592e7a14f33f567b2afce8053ccfd7a951b46c8609c19394539c661e550 # Syft 1.58.0 on UBI 10, built from clavis-gitops tools/syft
       env:
         - name: SYFT_CHECK_FOR_APP_UPDATE
           value: "false"
         - name: DOCKER_CONFIG
           value: $(workspaces.registry-auth.path)
+      command: ["/usr/local/bin/syft"]
       args:
         - scan
         - registry:$(params.image-url)@$(params.image-digest)
