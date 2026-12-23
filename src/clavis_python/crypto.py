@@ -40,42 +40,74 @@ def loaded_libcrypto_paths() -> list[str]:
     return sorted(paths)
 
 
+# Bounds for hostile input: the parser reads at most this much, keeps at most
+# this many DT_NEEDED entries, and reads each name only this far.
+MAX_ELF_BYTES = 64 << 20
+MAX_NEEDED = 256
+MAX_NAME = 256
+
+
 def elf_needed(path: str) -> list[str]:
     """Return the DT_NEEDED shared libraries of a 64-bit little-endian ELF file.
 
     A wheel that links OpenSSL statically needs no libcrypto; a build against
-    the system OpenSSL lists libcrypto.so.3. Returns [] for anything else.
+    the system OpenSSL lists libcrypto.so.3. Returns [] for anything else,
+    including a missing, truncated or malformed file; it never raises.
     """
     try:
-        data = Path(path).read_bytes()
+        with Path(path).open("rb") as f:
+            data = f.read(MAX_ELF_BYTES + 1)
     except OSError:
         return []
-    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+    if len(data) > MAX_ELF_BYTES:
+        return []  # larger than any extension this checks: no evidence
+    if data[:6] != b"\x7fELF\x02\x01":  # ELF magic, 64-bit, little-endian
         return []
     try:
         return _dt_needed(data)
-    except struct.error, IndexError, ValueError, UnicodeDecodeError:
+    except struct.error, IndexError, ValueError:
         return []  # truncated or malformed: no evidence
 
 
 def _dt_needed(data: bytes) -> list[str]:
-    (shoff,) = struct.unpack_from("<Q", data, 0x28)
-    shentsize, shnum = struct.unpack_from("<HH", data, 0x3A)
-    sections = [
-        struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)
-    ]
-    needed: list[str] = []
-    for _name, sh_type, _flags, _addr, offset, size, link, _info, _align, _entsize in sections:
-        if sh_type != 6:  # SHT_DYNAMIC
-            continue
-        strtab = sections[link][4]
-        for pos in range(offset, offset + size, 16):
-            tag, val = struct.unpack_from("<qQ", data, pos)
-            if tag == 0:  # DT_NULL
-                break
-            if tag == 1:  # DT_NEEDED
-                end = data.index(b"\0", strtab + val)
-                needed.append(data[strtab + val : end].decode())
+    """Read DT_NEEDED through the program headers.
+
+    The dynamic loader uses program headers, so they are present in every
+    loadable shared object, even one stripped of its section headers.
+    """
+    (phoff,) = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    segments = [struct.unpack_from("<IIQQQQQQ", data, phoff + i * phentsize) for i in range(phnum)]
+    loads = [(s[3], s[2], s[5]) for s in segments if s[0] == 1]  # PT_LOAD: vaddr, offset, filesz
+    dynamic = next((s for s in segments if s[0] == 2), None)  # PT_DYNAMIC
+    if dynamic is None:
+        return []  # statically linked: needs nothing
+
+    def file_offset(vaddr: int) -> int:
+        for start, offset, size in loads:
+            if start <= vaddr < start + size:
+                return vaddr - start + offset
+        raise ValueError("address outside every PT_LOAD segment")
+
+    names: list[int] = []
+    strtab = None
+    for pos in range(dynamic[2], dynamic[2] + dynamic[5], 16):
+        tag, val = struct.unpack_from("<qQ", data, pos)
+        if tag == 0:  # DT_NULL
+            break
+        if tag == 1:  # DT_NEEDED: offset into the string table
+            if len(names) == MAX_NEEDED:
+                raise ValueError("too many DT_NEEDED entries")
+            names.append(val)
+        elif tag == 5:  # DT_STRTAB: virtual address of the string table
+            strtab = file_offset(val)
+    if strtab is None:
+        return []
+    needed = []
+    for name in names:
+        start = strtab + name
+        end = data.index(b"\0", start, start + MAX_NAME)  # ValueError if longer
+        needed.append(data[start:end].decode())
     return needed
 
 
@@ -95,10 +127,17 @@ def is_system_openssl(paths: list[str], needed: list[str], crypto_ver: str, ssl_
 
 
 def cryptography_extension() -> str:
-    """Path of cryptography's compiled Rust extension."""
-    from cryptography.hazmat.bindings import _rust
+    """Path of cryptography's compiled Rust extension, or "" if it cannot be found.
 
-    return _rust.__file__
+    _rust is a private module; if a later release moves it, the self-test
+    reports no link evidence instead of failing.
+    """
+    try:
+        from cryptography.hazmat.bindings import _rust
+
+        return _rust.__file__ or ""
+    except ImportError, AttributeError:
+        return ""
 
 
 def non_security_fingerprint(data: bytes) -> str:
