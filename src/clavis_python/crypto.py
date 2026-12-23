@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import ssl
+import struct
 from pathlib import Path
 
 from cryptography import x509
@@ -39,6 +40,67 @@ def loaded_libcrypto_paths() -> list[str]:
     return sorted(paths)
 
 
+def elf_needed(path: str) -> list[str]:
+    """Return the DT_NEEDED shared libraries of a 64-bit little-endian ELF file.
+
+    A wheel that links OpenSSL statically needs no libcrypto; a build against
+    the system OpenSSL lists libcrypto.so.3. Returns [] for anything else.
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return []
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return []
+    try:
+        return _dt_needed(data)
+    except struct.error, IndexError, ValueError, UnicodeDecodeError:
+        return []  # truncated or malformed: no evidence
+
+
+def _dt_needed(data: bytes) -> list[str]:
+    (shoff,) = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x3A)
+    sections = [
+        struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)
+    ]
+    needed: list[str] = []
+    for _name, sh_type, _flags, _addr, offset, size, link, _info, _align, _entsize in sections:
+        if sh_type != 6:  # SHT_DYNAMIC
+            continue
+        strtab = sections[link][4]
+        for pos in range(offset, offset + size, 16):
+            tag, val = struct.unpack_from("<qQ", data, pos)
+            if tag == 0:  # DT_NULL
+                break
+            if tag == 1:  # DT_NEEDED
+                end = data.index(b"\0", strtab + val)
+                needed.append(data[strtab + val : end].decode())
+    return needed
+
+
+def is_system_openssl(paths: list[str], needed: list[str], crypto_ver: str, ssl_ver: str) -> bool:
+    """True when cryptography provably uses the system OpenSSL.
+
+    The stdlib ssl module always maps the system libcrypto, so the mapped
+    paths alone cannot tell a wheel from a source build. The extension must
+    itself link libcrypto dynamically, and both OpenSSL versions must agree.
+    """
+    return (
+        bool(paths)
+        and all(p.startswith(("/usr/lib", "/lib")) for p in paths)
+        and any(n.startswith("libcrypto.so") for n in needed)
+        and crypto_ver == ssl_ver
+    )
+
+
+def cryptography_extension() -> str:
+    """Path of cryptography's compiled Rust extension."""
+    from cryptography.hazmat.bindings import _rust
+
+    return _rust.__file__
+
+
 def non_security_fingerprint(data: bytes) -> str:
     """Short label for logs/cache keys. NOT a security control."""
     return hashlib.sha1(data, usedforsecurity=False).hexdigest()[:12]
@@ -53,12 +115,15 @@ def selftest() -> dict[str, object]:
     )
     digest = hashlib.sha256(b"clavis", usedforsecurity=True).hexdigest()
     paths = loaded_libcrypto_paths()
+    needed = elf_needed(cryptography_extension())
     return {
         "cryptography_openssl": backend.openssl_version_text(),
         "ssl_module_openssl": ssl.OPENSSL_VERSION,
         "libcrypto_loaded_from": paths,
-        "uses_system_openssl": bool(paths)
-        and all(p.startswith(("/usr/lib", "/lib")) for p in paths),
+        "cryptography_links": sorted(n for n in needed if n.startswith(("libcrypto", "libssl"))),
+        "uses_system_openssl": is_system_openssl(
+            paths, needed, backend.openssl_version_text(), ssl.OPENSSL_VERSION
+        ),
         "rsa_key_bits": key.key_size,
         "rsa_pkcs1v15_sha256_signature_bytes": len(sig),
         "sha256_usedforsecurity_true": digest,
