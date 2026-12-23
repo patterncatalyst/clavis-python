@@ -20,8 +20,11 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
 
 ## Air-gap notes
 
-- All step images are pinned by digest; mirror them to the internal registry (`oc mirror` v2) and
-  point the nodes' `registries.conf` at it.
+- The Red Hat step images are pinned by digest; mirror them to the internal registry (`oc mirror` v2)
+  and point the nodes' `registries.conf` at it. The Syft image is built on the cluster by
+  clavis-gitops `tools/build-tools.sh` and named here without a digest; apply this directory
+  through clavis-gitops `tools/with-tool-images.sh tekton/ | oc apply -f -`, which adds the
+  digest the build recorded.
 - The scan gate runs against Scanner V4's vulnerability database as uploaded offline. A result is
   only as current as the last upload. Record the upload date next to each gate result.
 - `roxctl image check` exits 0 when no enforced build-stage policy exists, so the gate fails OPEN
