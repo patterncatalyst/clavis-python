@@ -131,6 +131,20 @@ def test_elf_needed_never_raises_on_a_truncated_or_corrupt_file(tmp_path) -> Non
     assert crypto.elf_needed(str(f)) == []
 
 
+def test_elf_needed_never_raises_on_an_offset_past_2_63(tmp_path) -> None:
+    f = tmp_path / "far.so"
+    good = bytearray(make_elf(["libcrypto.so.3"]))
+    far_headers = good.copy()
+    struct.pack_into("<Q", far_headers, 0x20, 2**63)  # e_phoff
+    f.write_bytes(bytes(far_headers))
+    assert crypto.elf_needed(str(f)) == []
+    far_dynamic = good.copy()
+    ph = next(64 + i * 56 for i in range(2) if struct.unpack_from("<I", good, 64 + i * 56)[0] == 2)
+    struct.pack_into("<Q", far_dynamic, ph + 8, 2**64 - 1)  # PT_DYNAMIC p_offset
+    f.write_bytes(bytes(far_dynamic))
+    assert crypto.elf_needed(str(f)) == []
+
+
 def test_cryptography_extension_survives_a_moved_module(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "cryptography.hazmat.bindings._rust", None)
     monkeypatch.delattr("cryptography.hazmat.bindings._rust", raising=False)

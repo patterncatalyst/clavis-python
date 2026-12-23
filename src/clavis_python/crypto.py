@@ -62,11 +62,11 @@ def elf_needed(path: str) -> list[str]:
     if len(data) > MAX_ELF_BYTES:
         return []  # larger than any extension this checks: no evidence
     if data[:6] != b"\x7fELF\x02\x01":  # ELF magic, 64-bit, little-endian
-        return []
+        return []  # includes big-endian (s390x): no evidence, so the check fails safe
     try:
         return _dt_needed(data)
-    except struct.error, IndexError, ValueError:
-        return []  # truncated or malformed: no evidence
+    except struct.error, IndexError, ValueError, OverflowError:
+        return []  # truncated or malformed, or an offset past 2**63: no evidence
 
 
 def _dt_needed(data: bytes) -> list[str]:
@@ -117,6 +117,8 @@ def is_system_openssl(paths: list[str], needed: list[str], crypto_ver: str, ssl_
     The stdlib ssl module always maps the system libcrypto, so the mapped
     paths alone cannot tell a wheel from a source build. The extension must
     itself link libcrypto dynamically, and both OpenSSL versions must agree.
+    This checks how the image was built; it is no defence against a malicious
+    wheel, which can list libcrypto.so.3 and still carry its own OpenSSL.
     """
     return (
         bool(paths)
