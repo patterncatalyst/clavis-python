@@ -21,7 +21,14 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 # Rootless storage holds files owned by mapped UIDs; root (as in CI's container) removes them directly.
 rm_store() { if (( EUID == 0 )); then rm -rf -- "$@"; else buildah unshare rm -rf -- "$@"; fi; }
-cleanup() { rm_store "$work" 2>/dev/null || rm -rf -- "$work"; }
+# Cleanup never changes the result: a build's overlay mount can still be busy
+# when the script exits, and the temp dir is left behind then.
+cleanup() {
+  local rc=$?
+  rm_store "$work" 2>/dev/null || rm -rf -- "$work" 2>/dev/null ||
+    echo "note: could not remove $work (a mount is still busy)" >&2
+  exit "$rc"
+}
 trap cleanup EXIT
 
 yq '.spec.steps[] | select(.name == "build") | .args[1]' \

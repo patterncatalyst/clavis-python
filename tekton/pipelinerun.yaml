@@ -12,6 +12,9 @@ spec:
     - name: central-endpoint
       value: central.stackrox.svc:443
   workspaces:
+    - name: registry-auth
+      secret:
+        secretName: clavis-registry-auth
     - name: sbom
       volumeClaimTemplate:
         spec:

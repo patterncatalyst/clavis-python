@@ -20,8 +20,11 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
 
 ## Air-gap notes
 
-- All step images are pinned by digest; mirror them to the internal registry (`oc mirror` v2) and
-  point the nodes' `registries.conf` at it.
+- The Red Hat step images are pinned by digest; mirror them to the internal registry (`oc mirror` v2)
+  and point the nodes' `registries.conf` at it. The Syft image is built on the cluster by
+  clavis-gitops `tools/build-tools.sh` and named here without a digest; apply this directory
+  through clavis-gitops `tools/with-tool-images.sh tekton/ | oc apply -f -`, which adds the
+  digest the build recorded.
 - The scan gate runs against Scanner V4's vulnerability database as uploaded offline. A result is
   only as current as the last upload. Record the upload date next to each gate result.
 - `roxctl image check` exits 0 when no enforced build-stage policy exists, so the gate fails OPEN
@@ -32,8 +35,14 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
   images by matching result names with `HasSuffix "IMAGE_URL"` / `"IMAGE_DIGEST"`, so the build task
   (`await-buildrun`) emits `BUILT_REPO` / `BUILT_SHA` instead, and only the post-gate `emit-image`
   task exposes `IMAGE_URL` / `IMAGE_DIGEST`. An image that fails the scan gate is never signed.
-- The pipeline needs RBAC to create and get `BuildRun`s, and a Secret `stackrox-roxctl-token`
-  (key `token`). Neither is stored in this repo.
+- The pipeline needs RBAC to create and get `BuildRun`s, a Secret `stackrox-roxctl-token`
+  (key `token`) and a ConfigMap `stackrox-central-ca` (key `ca.pem`, Central's CA, which
+  roxctl verifies TLS against). None is stored in this repo; clavis-gitops
+  `stackrox/bootstrap.sh` creates the Secret and the ConfigMap, with one token per lane.
+- The optional `registry-auth` workspace is bound to a Secret `clavis-registry-auth`, which the
+  Syft task uses to read and push to the internal registry. clavis-gitops
+  `infrastructure/registry-auth.sh` creates it from a token for the lane's build ServiceAccount
+  (`clavis-builder`). The token expires: re-run the script to rotate it.
 
 ## Validation status
 

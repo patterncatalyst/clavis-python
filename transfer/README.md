@@ -24,7 +24,7 @@ curate inputs  ->  bundle + checksums  -> verify on ingest -> internal PyPI / cr
 ## Feeds into the high side
 
 - Internal PyPI (flat mirror) serves wheels and sdists for `uv pip install --no-index --find-links --require-hashes`.
-- `oc mirror` v2 moves the pinned container images (base images, buildah, Syft, roxctl, origin-cli) into the internal registry.
+- `oc mirror` v2 moves the pinned container images (base images, buildah, roxctl, ose-cli, and the Syft and ORAS tool images built from clavis-gitops `tools/`) into the internal registry.
 
 ## Reference
 

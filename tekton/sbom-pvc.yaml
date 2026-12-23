@@ -1,0 +1,16 @@
+# Workspace volume for the `sbom` workspace of the clavis-python pipeline.
+# Passed to `tkn pipeline start` as:
+#   --workspace name=sbom,volumeClaimTemplateFile=clavis-python/tekton/sbom-pvc.yaml
+# tkn uses this as a volumeClaimTemplate, so a fresh PVC is bound per PipelineRun
+# and released when the run is pruned. Not listed in kustomization.yaml: it is a
+# template for tkn, not a resource to apply. pipelinerun.yaml inlines the same spec.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: clavis-sbom
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
