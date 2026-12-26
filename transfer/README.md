@@ -1,6 +1,6 @@
 # transfer/ (stub)
 
-Verified-transfer gate for carrying build inputs across the air gap. This directory is a stub in r00: it records the shape of the gate and ships a skeleton script. The full tooling (bundle format, ingest verification, tests) is r01.
+Transfer gate for carrying build inputs across the air gap. This directory is a stub: it records the shape of the gate and ships `verify-bundle.sh`, which checks a detached signature over a `SHA256SUMS` manifest and then every checksum. The bundle format, the low-side bundling step, ingest into the mirrors and the tests are not built yet.
 
 ## Flow
 

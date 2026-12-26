@@ -1,5 +1,5 @@
 #!/bin/bash
-# STUB (r01 replaces this): verify a transfer bundle on ingest.
+# STUB (the bundle tooling is not built yet): verify a transfer bundle on ingest.
 # Checks a detached signature over SHA256SUMS, then every checksum.
 #
 # Usage: transfer/verify-bundle.sh [--dry-run] <bundle-dir> <trusted-public-key.pem>
@@ -38,4 +38,4 @@ openssl dgst -sha256 -verify "$PUBKEY" -signature "$BUNDLE/SHA256SUMS.sig" "$BUN
 echo "Verifying checksums ..."
 (cd "$BUNDLE" && sha256sum --check --strict SHA256SUMS)
 
-echo "Bundle verified. Load into the internal mirrors (r01)."
+echo "Bundle verified. Load into the internal mirrors."
