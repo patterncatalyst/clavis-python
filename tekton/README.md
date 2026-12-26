@@ -46,5 +46,7 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
 
 ## Validation status
 
-YAML parses locally. Schema validation and execution need OpenShift Pipelines, the Shipwright
-Builds operator, and StackRox on a live cluster; none has run yet.
+The Python pipeline has not run on a cluster. Its scan-gate and emit steps match the Java lane's
+tasks, which ran on OpenShift Local 4.22.14 (see clavis-java `tekton/README.md`); the SBOM step
+differs in writing CycloneDX. The build strategy and Build pass server-side validation (see
+`../shipwright/README.md`), and the StackRox side is in place (clavis-gitops `stackrox/README.md`).
