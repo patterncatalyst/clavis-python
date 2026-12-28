@@ -54,7 +54,9 @@ def wheel_fits(filename: str) -> bool:
     if len(parts) not in (5, 6):
         return False
     pys, abis, plats = (p.split(".") for p in parts[-3:])
-    plat_ok = any(p == "any" or (p.startswith("manylinux") and p.endswith("_x86_64")) for p in plats)
+    plat_ok = any(
+        p == "any" or (p.startswith("manylinux") and p.endswith("_x86_64")) for p in plats
+    )
     for abi in abis:
         if abi == "none" and ("py3" in pys or "cp314" in pys):
             return plat_ok
@@ -81,10 +83,14 @@ def main() -> int:
         if name in sdists:
             chosen = [f for f in files if f["packagetype"] == "sdist"]
         else:
-            chosen = [f for f in files if f["packagetype"] == "bdist_wheel" and wheel_fits(f["filename"])]
+            chosen = [
+                f for f in files if f["packagetype"] == "bdist_wheel" and wheel_fits(f["filename"])
+            ]
         chosen = [f for f in chosen if f["digests"]["sha256"] in allowed]
         if not chosen:
-            sys.exit(f"{name}=={version}: no {'sdist' if name in sdists else 'fitting wheel'} with a locked hash")
+            sys.exit(
+                f"{name}=={version}: no {'sdist' if name in sdists else 'fitting wheel'} with a locked hash"
+            )
         for f in chosen:
             fn = f["filename"]
             if not SAFE_NAME.match(fn) or ".." in fn:
