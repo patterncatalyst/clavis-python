@@ -1,31 +1,40 @@
-# transfer/ (stub)
+# transfer/
 
-Transfer gate for carrying build inputs across the air gap. This directory is a stub: it records the shape of the gate and ships `verify-bundle.sh`, which checks a detached signature over a `SHA256SUMS` manifest and then every checksum. The bundle format, the low-side bundling step, ingest into the mirrors and the tests are not built yet.
+The transfer gate carries every input of the high-side build across the air gap in one signed bundle. The high side verifies the whole bundle before it unpacks anything, and the build reads nothing else.
 
 ## Flow
 
 ```
-low side (connected)                     gate                 high side (air-gapped)
-curate inputs  ->  bundle + checksums  -> verify on ingest -> internal PyPI / crate mirror /
-(wheels, sdists,   + detached signature    checksum +          registry, then Shipwright build
- crates, images)                           signature           from the mirror only
+low side (connected)            gate                     high side (air-gapped)
+make-bundle.sh            ->    ingest-bundle.sh    ->   publish.sh                ->  Shipwright build
+source, wheels, RPMs,           signature, paths,        base images + OCI source      hermetic, from
+crates, base images,            completeness,            bundle to clavis-transfer,    the source bundle
+SHA256SUMS + signature          every checksum           wheels to the PyPI mirror
 ```
 
-1. Curate on the low side. Resolve `uv.lock`, download exactly the hashed files it names
-   (sdists for `cryptography` and `cffi`, wheels for the rest), `cargo vendor` the crates for
-   `cryptography`, and `skopeo copy` the digest-pinned base images (see `docs/SURVEY.md`).
-2. Bundle with a `SHA256SUMS` manifest and a detached signature made on the low side.
-3. Verify on ingest. The high side checks the signature against a pre-trusted public key and then
-   every checksum. Any mismatch rejects the whole bundle.
-4. Load the internal PyPI mirror (flat directory served over HTTPS, used as `UV_FIND_LINKS`) and
-   the crate mirror, and import images into the internal registry.
-5. Build on the high side with `AIRGAP=1` (see `shipwright/`).
+| Script | Side | What it does |
+|---|---|---|
+| `transfer-key.sh <dir>` | low | Creates the ECDSA P-256 signing key. The public half is installed on the ingest host ahead of time, through a channel other than the bundle |
+| `make-bundle.sh <out> <key>` | low | Builds the bundle from a clean checkout (below) |
+| `fetch-inputs.py` | low | Downloads exactly the hashed files `uv.lock` and `build-inputs/*.txt` name; `make-bundle.sh` calls it |
+| `verify-bundle.sh <bundle> <pub>` | high | Verifies the signature over `SHA256SUMS`, refuses unsafe or duplicate paths, refuses any file not listed and any symlink or special file, then checks every checksum |
+| `ingest-bundle.sh <bundle> <pub> <out>` | high | Runs `verify-bundle.sh`, refuses archive members that are links or leave the target, then unpacks `<out>/context` with `airgap/{rpms,wheels,vendor}` |
+| `publish.sh <bundle> <out>` | high | Pushes the base images by digest and the context as an OCI source bundle to `clavis-transfer`, and loads the wheels into the PyPI mirror |
 
-## Feeds into the high side
+## The bundle
 
-- Internal PyPI (flat mirror) serves wheels and sdists for `uv pip install --no-index --find-links --require-hashes`.
-- `oc mirror` v2 moves the pinned container images (base images, buildah, roxctl, ose-cli, and the Syft and ORAS tool images built from clavis-gitops `tools/`) into the internal registry.
+| Path | Contents |
+|---|---|
+| `source.tar` | `git archive` of the commit |
+| `wheels/` | sdists for `cffi` and `cryptography`, CPython 3.14 x86_64 wheels for the rest, each matching a locked hash |
+| `rpms/` | The closure of `build-inputs/build-rpms.txt`, resolved inside the pinned build base |
+| `crates.tar` | `cargo vendor --locked` of the `cryptography` sdist's `Cargo.lock` |
+| `images/<name>/` | Each `FROM` image with every architecture, so the pinned index digest survives |
+| `bundle.json` | Commit, creation time, image references |
+| `SHA256SUMS`, `SHA256SUMS.sig` | Checksums of every file, and the signature over them |
 
-## Reference
+Three checks overlap on the high side. The bundle signature covers every byte. `uv` checks each wheel against `uv.lock` (`--require-hashes`), cargo checks each crate against `Cargo.lock`, and `dnf` checks each RPM against the Red Hat release key in the base image.
 
-A single-image mirror script from a sibling supply-chain showroom shows the shape this gate generalises: pre-flight checks, `--dry-run`, pull, tag, push, verify by digest. `verify-bundle.sh` here follows the same conventions.
+## Tests
+
+`tests/test_transfer.sh` builds a small signed bundle with a throwaway key and checks that the untouched bundle passes and that each tampering fails: a changed file, an extra file, a removed file, a symlink, a re-signature with another key, a `..` path, and archive members that are links or leave `vendor/`. A rejection counts only when the script names the reason. CI runs it.

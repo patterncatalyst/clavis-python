@@ -16,10 +16,11 @@ The build plans are in [`clavis-gitops/_plans/`](https://github.com/patterncatal
 |---|---|
 | `src/clavis_python/` | FastAPI app: `/health`, `/crypto-selftest`, `/tls-selftest` |
 | `Containerfile` | UBI-only multi-stage build; `cryptography` built from source against system OpenSSL |
-| `build-inputs/` | Hash-pinned build tools, air-gap cargo config (committed; staged to `build/` in the image, as the bare `build/` is gitignored for output) |
+| `build-inputs/` | Hash-pinned build tools, the build-stage RPM list, air-gap cargo config (committed; staged to `build/` in the image, as the bare `build/` is gitignored for output) |
+| `airgap/` | Filled from a verified transfer bundle (RPMs, wheels and sdists, crates); git holds only its README |
 | `observability/` | Local Grafana LGTM (podman compose); see [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) |
-| `shipwright/`, `tekton/` | Air-gap build strategy with a base-image gate, and the pipeline (CycloneDX SBOM, scan gate, emit for Chains) |
-| `transfer/` | Transfer gate: a stub verify script; the bundle tooling is not built yet |
+| `shipwright/`, `tekton/` | Air-gap build strategy with a base-image gate and no network for RUN steps, and the pipeline (CycloneDX SBOM, scan gate, emit for Chains) |
+| `transfer/` | Transfer gate: build a signed bundle on the low side, verify and unpack it on the high side, publish it to the cluster |
 | `deploy/base/` | Kustomize base, image by digest |
 | `docs/` | [`AIR-GAP.md`](docs/AIR-GAP.md), [`FIPS.md`](docs/FIPS.md), [`OBSERVABILITY.md`](docs/OBSERVABILITY.md), [`SURVEY.md`](docs/SURVEY.md) |
 
@@ -27,7 +28,7 @@ Local check: `scripts/verify-local.sh` (builds online, runs the container, probe
 
 ## Status
 
-The image builds locally with `cryptography` and `cffi` compiled against the system OpenSSL, and the site's module 11 quotes the runtime check of which libcrypto the process loads. On OpenShift Local the high-side namespace, its egress and ingress policies, the PyPI mirror and the admission policies are in place (clavis-gitops `infrastructure/verify-airgap.sh`), and the build strategy and Build pass server-side validation. The air-gapped BuildRun and pipeline have not run on a cluster yet. FIPS-mode behaviour needs a FIPS host.
+The image builds locally with `cryptography` and `cffi` compiled against the system OpenSSL, and the site's module 11 quotes the runtime check of which libcrypto the process loads. On OpenShift Local the high-side namespace, its egress and ingress policies, the PyPI mirror and the admission policies are in place (clavis-gitops `infrastructure/verify-airgap.sh`), The air-gapped pipeline ran there from a verified transfer bundle: a hermetic build in the deny-egress namespace, a CycloneDX SBOM, a scan gate that failed the first run on base-image CVEs and passed after the base bump, and a Chains signature with gated provenance (the site's module 12). FIPS-mode behaviour needs a FIPS host.
 
 ## Pinned versions
 

@@ -85,7 +85,7 @@ cp "$OUT"/wheels/cryptography-*.tar.gz "$work/"
 # One container: resolve the RPM closure against the pinned base, install it
 # from those files, then vendor cryptography's crates with the same cargo the
 # high-side build will use. GNU tar writes a reproducible crates.tar.
-podman run --rm --pull=missing \
+podman run --rm --quiet --pull=missing \
   -v "$OUT:/out:Z" -v "$work:/work:Z" \
   "$build_base" bash -euo pipefail -c '
     # The later install empties dnf'"'"'s download directory, so download to a

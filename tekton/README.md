@@ -13,8 +13,8 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
 |---|---|
 | `task-create-buildrun.yaml` | Creates a `BuildRun` from the `Build`; returns its name |
 | `task-await-buildrun.yaml` | Polls the `BuildRun`. Fails on `Succeeded=False`, timeout, an unknown status, or a missing/invalid digest. Emits `BUILT_REPO` and `BUILT_SHA` (not image-named, so Chains does not sign before the gate) |
-| `task-syft-sbom.yaml` | Syft CycloneDX SBOM for `image@digest` from the internal registry |
-| `task-scan-gate.yaml` | `roxctl image check` against Central; fails the run on a policy violation |
+| `task-syft-sbom.yaml` | Syft CycloneDX SBOM for `image@digest` from the internal registry, pushed beside the image as `<repo>:sha256-<hex>.sbom` with ORAS |
+| `task-scan-gate.yaml` | Checks that roxctl matches Central (`ROXCTL_EXPECTED`), then `roxctl image check`; fails the run on a policy violation |
 | `task-emit-image.yaml` | Runs only after the gate; re-publishes `IMAGE_URL` / `IMAGE_DIGEST` for Chains to sign |
 | `pipeline.yaml` / `pipelinerun.yaml` | Wiring and an example run |
 
@@ -40,13 +40,10 @@ create-buildrun -> await-buildrun -> syft-sbom -> scan-gate -> emit-image
   roxctl verifies TLS against). None is stored in this repo; clavis-gitops
   `stackrox/bootstrap.sh` creates the Secret and the ConfigMap, with one token per lane.
 - The optional `registry-auth` workspace is bound to a Secret `clavis-registry-auth`, which the
-  Syft task uses to read and push to the internal registry. clavis-gitops
+  Syft and ORAS steps use to read the image and push the SBOM. clavis-gitops
   `infrastructure/registry-auth.sh` creates it from a token for the lane's build ServiceAccount
   (`clavis-builder`). The token expires: re-run the script to rotate it.
 
 ## Validation status
 
-The Python pipeline has not run on a cluster. Its scan-gate and emit steps match the Java lane's
-tasks, which ran on OpenShift Local 4.22.14 (see clavis-java `tekton/README.md`); the SBOM step
-differs in writing CycloneDX. The build strategy and Build pass server-side validation (see
-`../shipwright/README.md`), and the StackRox side is in place (clavis-gitops `stackrox/README.md`).
+Ran on OpenShift Local 4.22.14 in the deny-egress namespace (the clavis site's module 12). The first run's scan gate failed the build on two fixable Important CVEs in the `python-314-minimal` base, so `emit-image` never ran and nothing was signed. After the base bump, the run passed the gate, Chains signed the image, and clavis-gitops `infrastructure/verify-signing.sh` verified the signature and the gated provenance.

@@ -3,7 +3,8 @@
 # the repository at the bundle's commit plus airgap/ (RPMs, wheels and sdists,
 # Rust crates). Only cluster admins push to clavis-transfer, and the high-side
 # build identity may only pull from it (clavis-gitops rbac-transfer.yaml).
-# Each BuildRun records the source digest it pulled in .status.sources.
+# The build TaskRun records the source digest it pulled in its result
+# shp-source-default-image-digest.
 # The output is pushed and consumed BY DIGEST (BuildRun .status.output.digest).
 apiVersion: shipwright.io/v1beta1
 kind: Build
