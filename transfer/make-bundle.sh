@@ -11,7 +11,7 @@
 #   crates.tar      `cargo vendor --locked` of the cryptography sdist's Cargo.lock
 #   images/<name>/  each FROM image, copied by digest (all architectures, so the
 #                   index digest the Containerfile pins is preserved)
-#   bundle.json     commit, creation time and image references
+#   bundle.json     commit, creation time, signing key id and image references
 #   SHA256SUMS      checksum of every file above
 #   SHA256SUMS.sig  ECDSA P-256 signature over SHA256SUMS (transfer-key.sh)
 #
@@ -37,6 +37,10 @@ if command -v sha256sum >/dev/null; then sha() { sha256sum "$@"; }
 else sha() { shasum -a 256 "$@"; }; fi
 
 [[ -r "$KEY" ]] || die "cannot read signing key: $KEY"
+case "$(ls -l "$KEY" | cut -c5-10)" in
+  ------) ;;
+  *) echo "WARNING: $KEY is readable by group or others; chmod 600 it" >&2 ;;
+esac
 [[ ! -e "$OUT" ]] || die "$OUT exists; choose a new directory"
 mkdir -p "$(dirname "$OUT")"
 OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
@@ -110,8 +114,9 @@ for ref in "${images[@]}"; do
   echo "$name"
 done
 
-printf '{"commit":"%s","created":"%s","rpms_resolved_in":"%s","images":[%s]}\n' \
-  "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$build_base" "$(IFS=,; echo "${image_json[*]}")" \
+key_id=$(openssl pkey -in "$KEY" -pubout -outform DER | sha | cut -c1-64)
+printf '{"commit":"%s","created":"%s","key_id":"%s","rpms_resolved_in":"%s","images":[%s]}\n' \
+  "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$key_id" "$build_base" "$(IFS=,; echo "${image_json[*]}")" \
   >"$OUT/bundle.json"
 
 echo "== SHA256SUMS and signature"

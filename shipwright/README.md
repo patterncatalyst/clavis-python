@@ -21,26 +21,32 @@ overriding the Build's parameters, env, source or output.
 
 How the air-gap constraints are enforced:
 
-- **No network for RUN steps.** buildah runs `build` inside new user, network
-  and mount namespaces (`unshare`) with an identity uid map. Chroot isolation
-  cannot take `--network=none`, and its RUN steps share that network namespace,
-  which holds only a loopback device. The base-image pulls and the push run
-  outside it.
+- **Three steps, one storage volume.** `pull` holds the registry credential and
+  pulls the approved bases; `build` has no credential; `push` holds it again
+  and pushes the result.
+- **No network and no secrets for RUN steps.** The build step runs buildah
+  inside new user, network and mount namespaces (`unshare`) with an identity
+  uid map. Chroot isolation cannot take `--network=none`, and its RUN steps
+  share that network namespace, which holds only a loopback device. Inside the
+  mount namespace an empty tmpfs covers every credential path in the pod (the
+  service account token, Tekton's copied credentials, Shipwright's pull
+  secret), so a RUN step that escaped its chroot would still find none.
 - **Base images** come from `clavis-transfer` through the `registries.conf` that
   clavis-gitops `infrastructure/buildah-airgap.yaml` provides, one digest-only
-  mirror entry per image. The step also mounts that file's service CA and the
-  `clavis-registry-auth` pull credential. The volumes are not overridable.
+  mirror entry per image. The pull step also mounts that file's service CA and
+  the `clavis-registry-auth` credential. The volumes are not overridable.
 - **Everything else** (RPMs, wheels and sdists, crates) is in the source bundle
   under `airgap/`, filled from a verified transfer bundle (`../transfer/`).
-- The step pushes the image itself and writes the digest to the
+- The push step pushes the image itself and writes the digest to the
   `shp-image-digest` result. Shipwright's managed push adds a step that runs as
   root with `DAC_OVERRIDE`, which `pipelines-scc` refuses.
 - The build output is consumed by digest, read from
   `BuildRun.status.output.digest`. The build TaskRun's result
   `shp-source-default-image-digest` records which source bundle it built.
 
-`tests/test_base_gate.sh` runs the gate block with the strategy's pinned buildah
-image, including a RUN step that fails if it can reach the network. It needs
+`tests/test_base_gate.sh` runs the pull and build blocks with the strategy's
+pinned buildah image, including RUN steps that fail if they can reach the
+network or read a credential. It needs
 real root, as the build pod has: CI runs it in rootful podman.
 
 Validation status: built on OpenShift Local 4.22.14 from a verified bundle, in

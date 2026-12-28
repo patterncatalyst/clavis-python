@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import sys
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -95,6 +96,9 @@ def main() -> int:
             fn = f["filename"]
             if not SAFE_NAME.match(fn) or ".." in fn:
                 sys.exit(f"refusing file name {fn!r}")
+            url = urllib.parse.urlsplit(f["url"])
+            if url.scheme != "https" or url.hostname != "files.pythonhosted.org":
+                sys.exit(f"{fn}: refusing download URL {f['url']!r}")
             with urllib.request.urlopen(f["url"], timeout=300) as r:
                 data = r.read()
             if hashlib.sha256(data).hexdigest() != f["digests"]["sha256"]:

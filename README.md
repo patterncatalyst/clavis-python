@@ -28,7 +28,7 @@ Local check: `scripts/verify-local.sh` (builds online, runs the container, probe
 
 ## Status
 
-The image builds locally with `cryptography` and `cffi` compiled against the system OpenSSL, and the site's module 11 quotes the runtime check of which libcrypto the process loads. On OpenShift Local the high-side namespace, its egress and ingress policies, the PyPI mirror and the admission policies are in place (clavis-gitops `infrastructure/verify-airgap.sh`), The air-gapped pipeline ran there from a verified transfer bundle: a hermetic build in the deny-egress namespace, a CycloneDX SBOM, a scan gate that failed the first run on base-image CVEs and passed after the base bump, and a Chains signature with gated provenance (the site's module 12). FIPS-mode behaviour needs a FIPS host.
+The image builds locally with `cryptography` and `cffi` compiled against the system OpenSSL, and the site's module 11 quotes the runtime check of which libcrypto the process loads. On OpenShift Local the high-side namespace, its egress and ingress policies, the PyPI mirror and the admission policies are in place (clavis-gitops `infrastructure/verify-airgap.sh`). The air-gapped pipeline ran there from a verified transfer bundle: a hermetic build in the deny-egress namespace, a CycloneDX SBOM, a scan gate that failed the first run on base-image CVEs and passed after the base bump, and a Chains signature with gated provenance (the site's module 12). FIPS-mode behaviour needs a FIPS host.
 
 ## Pinned versions
 

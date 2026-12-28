@@ -7,6 +7,8 @@
 #   3. The bundle holds exactly the listed files: no extra file, no symlink,
 #      device or other special file anywhere in it.
 #   4. Every listed file matches its checksum.
+#   5. bundle.json names the key that signed it (key_id, the SHA-256 of the
+#      public key in DER form), so a rotated-out key is easy to spot.
 #
 # Usage: transfer/verify-bundle.sh [--dry-run] <bundle-dir> <trusted-public-key.pem>
 # Signature: openssl dgst -sha256 -sign <low-side key> -out SHA256SUMS.sig SHA256SUMS
@@ -29,8 +31,10 @@ reject() { echo "REJECTED: $*" >&2; exit 1; }
 command -v openssl >/dev/null || { echo "ERROR: openssl not found" >&2; exit 1; }
 if command -v sha256sum >/dev/null; then
   sumcheck() { sha256sum --check --strict --quiet SHA256SUMS; }
+  shasum256() { sha256sum | cut -c1-64; }
 elif command -v shasum >/dev/null; then
   sumcheck() { shasum -a 256 --check --strict --quiet SHA256SUMS; }
+  shasum256() { shasum -a 256 | cut -c1-64; }
 else
   echo "ERROR: sha256sum or shasum required" >&2; exit 1
 fi
@@ -52,7 +56,7 @@ openssl dgst -sha256 -verify "$PUBKEY" -signature SHA256SUMS.sig SHA256SUMS >/de
   reject "signature does not verify with $PUBKEY"
 
 echo "Checking listed paths ..."
-line_re='^[0-9a-f]{64}  [A-Za-z0-9._+@:=-][A-Za-z0-9._+@:=/-]*$'
+line_re='^[0-9a-f]{64}  [A-Za-z0-9._+@:=][A-Za-z0-9._+@:=/-]*$'
 while IFS= read -r line; do
   [[ "$line" =~ $line_re ]] || reject "malformed SHA256SUMS line: $line"
   path=${line:66}
@@ -75,5 +79,11 @@ fi
 
 echo "Verifying $(wc -l <SHA256SUMS | tr -d ' ') checksums ..."
 sumcheck || reject "checksum mismatch"
+
+# bundle.json is covered by the signature now, so reading it is safe.
+[[ -f bundle.json ]] || reject "bundle.json missing"
+key_id=$(openssl pkey -pubin -in "$PUBKEY" -outform DER | shasum256)
+claimed=$(sed -n 's/.*"key_id":"\([0-9a-f]*\)".*/\1/p' bundle.json)
+[[ "$claimed" == "$key_id" ]] || reject "bundle.json key_id ${claimed:-<none>} is not the trusted key $key_id"
 
 echo "Bundle verified."

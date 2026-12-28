@@ -6,21 +6,32 @@
 #   (clavis-python transfer/), so every RPM, wheel, sdist and crate is already
 #   in the build context under airgap/ and no RUN step has a network.
 # - Base-image gate, enforced by buildah itself rather than by parsing the
-#   Containerfile: the step checks that its storage starts empty, then pulls
+#   Containerfile: the pull step checks that storage starts empty, then pulls
 #   each image in `approved-base-images` (registry references pinned by digest,
-#   set on the Build) into it. It then builds with `--pull=never` and a
+#   set on the Build) into it. The build step then builds with `--pull=never` and a
 #   signature policy that rejects every transport. buildah resolves FROM,
 #   COPY --from, RUN --mount from= and stage names with its own parser, and can
 #   only use what is already in local storage: the approved set. File
 #   transports in the source tree (oci-archive:, oci:, dir:, docker-archive:)
-#   are refused by the policy. tests/test_base_gate.sh runs the same block with
-#   the pinned buildah image.
+#   are refused by the policy. tests/test_base_gate.sh runs the same two blocks
+#   with the pinned buildah image, including canaries for the hidden
+#   credentials.
 # - The approved list is trusted only because it cannot be changed from below.
 #   The build never applies its own Build: shipwright/build.yaml takes effect
 #   when someone with rights in the high-side namespace applies it, so review
 #   of that file is the control. The clavis-gitops admission policies stop a
 #   BuildRun from overriding parameters, env, source or output, and stop a
 #   high-side Build from naming another strategy.
+# - Three steps share one buildah storage volume. `pull` holds the registry
+#   credential and pulls the approved bases. `build` has no registry
+#   credential: it runs buildah inside new user, network and mount
+#   namespaces and covers every credential path in the pod (the service
+#   account token, Tekton's copied credentials, Shipwright's pull secret)
+#   with an empty tmpfs first. RUN steps execute sdist and build.rs code as
+#   root; they get no network, buildah drops CAP_SYS_PTRACE so other
+#   processes' roots and environments are unreadable, and a step that escaped
+#   its chroot would still find no secret. `push` holds the
+#   credential again and pushes the result.
 # - The base-image pull is the only network use. It runs inside the build pod,
 #   so the node's mirror settings and ImageDigestMirrorSets do not apply. The
 #   strategy mounts three objects that clavis-gitops
@@ -30,11 +41,12 @@
 #                                mirror in clavis-transfer, digest-only
 #     buildah-airgap-ca          the service CA, so buildah verifies the
 #                                internal registry's certificate
-#     clavis-registry-auth       pull credential for the mirror
+#     clavis-registry-auth       pull and push credential, mounted only in
+#                                the pull and push steps
 #                                (infrastructure/registry-auth.sh)
 #   The volumes are not overridable, and the BuildRun admission policy refuses
 #   BuildRun volumes anyway.
-# - The step pushes the image itself (as the Java lane's strategy does) and
+# - The push step pushes the image itself (as the Java lane's strategy does) and
 #   writes the digest to the shp-image-digest result, which Shipwright reports
 #   in .status.output.digest. Shipwright's managed push would add an
 #   image-processing step that runs as root with DAC_OVERRIDE, which
@@ -50,7 +62,7 @@ spec:
       type: string
       default: Containerfile
     - name: airgap
-      description: "1 = resolve everything from the internal mirror (--no-index --require-hashes)."
+      description: "1 = install only from airgap/ in the build context (no index, hashes from uv.lock)."
       type: string
       default: "1"
     - name: uv-find-links
@@ -67,12 +79,12 @@ spec:
         (host/path[:tag]@sha256:...). The only images the build can use.
       type: string
   steps:
-    - name: build
+    - name: pull
       image: quay.io/buildah/stable:v1.46.1-immutable@sha256:12132e724a8a5c7e6970c3fced03f3db6c8077d9afa08803df274df4cf3de846 # the -immutable tag is not rebuilt nightly, so the digest stays pullable; mirror this image internally
-      workingDir: $(params.shp-source-root)
       imagePullPolicy: Always
       securityContext:
         runAsUser: 0
+        allowPrivilegeEscalation: false
         capabilities:
           add: ["SETFCAP"]
       env:
@@ -80,22 +92,14 @@ spec:
           value: $(params.storage-driver)
         - name: APPROVED_BASES
           value: $(params.approved-base-images)
-        - name: CONTAINERFILE
-          value: $(params.shp-source-context)/$(params.dockerfile)
-        - name: CONTEXT
-          value: $(params.shp-source-context)
-        - name: AIRGAP
-          value: $(params.airgap)
-        - name: UV_FIND_LINKS
-          value: $(params.uv-find-links)
-        - name: OUTPUT_TAG
-          value: $(params.shp-output-image)
         # buildah reads both from the environment; the gate block needs no flags.
         - name: CONTAINERS_REGISTRIES_CONF
           value: /etc/clavis/registries/registries.conf
         - name: REGISTRY_AUTH_FILE
           value: /etc/clavis/registry-auth/config.json
       volumeMounts:
+        - name: buildah-storage
+          mountPath: /var/lib/containers
         - name: registries
           mountPath: /etc/clavis/registries
           readOnly: true
@@ -105,22 +109,16 @@ spec:
         - name: registry-ca
           mountPath: /etc/containers/certs.d/image-registry.openshift-image-registry.svc:5000
           readOnly: true
-        # buildah overlays the build context for RUN --mount=type=bind; the
-        # overlay's upper directory cannot sit on the container's own overlayfs.
-        - name: buildah-tmp
-          mountPath: /var/tmp
       command: ["/bin/bash"]
       args:
         - -c
         - |
-          # BEGIN base-gate (extracted by tests/test_base_gate.sh)
+          # BEGIN base-gate pull (extracted by tests/test_base_gate.sh)
           set -euo pipefail
           b() { buildah --storage-driver="$STORAGE_DRIVER" "$@"; }
           policy_dir=${TMPDIR:-/tmp}
           # Pull policy: registry (docker transport) only; the digest pins the content.
           printf '%s' '{"default":[{"type":"reject"}],"transports":{"docker":{"":[{"type":"insecureAcceptAnything"}]}}}' >"$policy_dir/clavis-pull-policy.json"
-          # Build policy: reject every transport, so nothing new can enter storage.
-          printf '%s' '{"default":[{"type":"reject"}]}' >"$policy_dir/clavis-build-policy.json"
           # host must be dotted or localhost, so a bare name never falls back to docker.io
           ref_re='^(localhost|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?@sha256:[0-9a-f]{64}$'
           # Only images pulled below may be in storage, including any additional image stores.
@@ -136,29 +134,109 @@ spec:
           done
           set +f
           (( n > 0 )) || { echo "approved-base-images is empty" >&2; exit 1; }
-          # No network for RUN steps. Chroot isolation cannot take --network=none,
-          # so the build runs in new user, network and mount namespaces with an
-          # identity uid/gid map (root stays root, file owners keep their IDs).
-          # Chroot-isolated RUN steps share that namespace, which holds only a
-          # loopback device. The pulls above and the push below stay outside it.
+          # END base-gate pull
+      resources:
+        limits: {cpu: "1", memory: 1Gi}
+        requests: {cpu: 100m, memory: 256Mi}
+    - name: build
+      image: quay.io/buildah/stable:v1.46.1-immutable@sha256:12132e724a8a5c7e6970c3fced03f3db6c8077d9afa08803df274df4cf3de846
+      workingDir: $(params.shp-source-root)
+      securityContext:
+        runAsUser: 0
+        allowPrivilegeEscalation: false
+        capabilities:
+          add: ["SETFCAP"]
+      env:
+        - name: STORAGE_DRIVER
+          value: $(params.storage-driver)
+        - name: CONTAINERFILE
+          value: $(params.shp-source-context)/$(params.dockerfile)
+        - name: CONTEXT
+          value: $(params.shp-source-context)
+        - name: AIRGAP
+          value: $(params.airgap)
+        - name: UV_FIND_LINKS
+          value: $(params.uv-find-links)
+        - name: OUTPUT_TAG
+          value: $(params.shp-output-image)
+      volumeMounts:
+        - name: buildah-storage
+          mountPath: /var/lib/containers
+        # buildah overlays the build context for RUN --mount=type=bind; the
+        # overlay's upper directory cannot sit on the container's own overlayfs.
+        - name: buildah-tmp
+          mountPath: /var/tmp
+      command: ["/bin/bash"]
+      args:
+        - -c
+        - |
+          # BEGIN base-gate build (extracted by tests/test_base_gate.sh)
+          set -euo pipefail
+          policy_dir=${TMPDIR:-/tmp}
+          # Build policy: reject every transport, so nothing new can enter storage.
+          printf '%s' '{"default":[{"type":"reject"}]}' >"$policy_dir/clavis-build-policy.json"
+          # No network and no secrets for RUN steps. Chroot isolation cannot take
+          # --network=none, so buildah runs in new user, network and mount
+          # namespaces with an identity uid/gid map (root stays root, file owners
+          # keep their IDs). Chroot-isolated RUN steps share the network
+          # namespace, which holds only a loopback device. Inside the new mount
+          # namespace an empty tmpfs covers every path that holds a credential,
+          # and the credential variables are unset, so buildah itself holds none.
+          export CLAVIS_HIDE="/var/run/secrets /run/secrets /tekton/creds /tekton/creds-secrets /tekton/home /workspace/shp-pull-secret /etc/clavis"
+          unset REGISTRY_AUTH_FILE DOCKER_CONFIG
           unshare --user --net --mount --map-users=0:0:65536 --map-groups=0:0:65536 -- \
-            buildah --storage-driver="$STORAGE_DRIVER" build --pull=never \
-            --signature-policy "$policy_dir/clavis-build-policy.json" \
-            --format oci --file "$CONTAINERFILE" \
-            --build-arg "AIRGAP=$AIRGAP" --build-arg "UV_FIND_LINKS=$UV_FIND_LINKS" \
-            --tag "$OUTPUT_TAG" "$CONTEXT"
-          # END base-gate
+            bash -euo pipefail -c '
+              for d in $CLAVIS_HIDE; do
+                if [[ -d $d ]]; then mount -t tmpfs -o size=64k,mode=0700 clavis-hidden "$d"; fi
+              done
+              exec buildah --storage-driver="$STORAGE_DRIVER" build --pull=never \
+                --signature-policy "$1" --format oci --file "$CONTAINERFILE" \
+                --build-arg "AIRGAP=$AIRGAP" --build-arg "UV_FIND_LINKS=$UV_FIND_LINKS" \
+                --tag "$OUTPUT_TAG" "$CONTEXT"
+            ' build "$policy_dir/clavis-build-policy.json"
+          # END base-gate build
+      resources:
+        limits: {cpu: "2", memory: 4Gi}
+        requests: {cpu: 500m, memory: 1Gi}
+    - name: push
+      image: quay.io/buildah/stable:v1.46.1-immutable@sha256:12132e724a8a5c7e6970c3fced03f3db6c8077d9afa08803df274df4cf3de846
+      securityContext:
+        runAsUser: 0
+        allowPrivilegeEscalation: false
+        capabilities:
+          add: ["SETFCAP"]
+      env:
+        - name: STORAGE_DRIVER
+          value: $(params.storage-driver)
+        - name: OUTPUT_TAG
+          value: $(params.shp-output-image)
+        - name: REGISTRY_AUTH_FILE
+          value: /etc/clavis/registry-auth/config.json
+      volumeMounts:
+        - name: buildah-storage
+          mountPath: /var/lib/containers
+        - name: registry-auth
+          mountPath: /etc/clavis/registry-auth
+          readOnly: true
+        - name: registry-ca
+          mountPath: /etc/containers/certs.d/image-registry.openshift-image-registry.svc:5000
+          readOnly: true
+      command: ["/bin/bash"]
+      args:
+        - -c
+        - |
+          set -euo pipefail
+          b() { buildah --storage-driver="$STORAGE_DRIVER" "$@"; }
           b push --digestfile /tmp/image-digest "$OUTPUT_TAG" "docker://$OUTPUT_TAG"
           tr -d '\n' </tmp/image-digest >"$(results.shp-image-digest.path)"
           b images --format '{{.Size}}' "$OUTPUT_TAG" | head -n1 | tr -d '\n' >"$(results.shp-image-size.path)"
       resources:
-        limits:
-          cpu: "2"
-          memory: 4Gi
-        requests:
-          cpu: 500m
-          memory: 1Gi
+        limits: {cpu: "1", memory: 1Gi}
+        requests: {cpu: 100m, memory: 256Mi}
   volumes:
+    - name: buildah-storage
+      overridable: false
+      emptyDir: {}
     - name: registries
       overridable: false
       configMap:
