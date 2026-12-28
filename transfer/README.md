@@ -19,7 +19,7 @@ SHA256SUMS + signature          every checksum,          wheels to the PyPI mirr
 | `make-bundle.sh <out> <key>` | low | Builds the bundle from a clean checkout (below) |
 | `fetch-inputs.py` | low | Downloads exactly the hashed files `uv.lock` and `build-inputs/*.txt` name; `make-bundle.sh` calls it |
 | `verify-bundle.sh <bundle> <pub>` | high | Verifies the signature over `SHA256SUMS`, refuses unsafe or duplicate paths, refuses any file not listed and any symlink or special file, checks every checksum, then checks that `bundle.json` names the trusted key |
-| `ingest-bundle.sh <bundle> <pub> <out>` | high | Copies the bundle into `<out>/bundle` (mode 0700) and verifies that copy, refuses a bundle older than the last one accepted, refuses archive members that are links, setuid files or leave the target, unpacks `<out>/context` with `airgap/{rpms,wheels,vendor}`, and records both in `<out>/.verified` |
+| `ingest-bundle.sh <bundle> <pub> <out>` | high | Copies the bundle into `<out>/bundle` (`<out>` is mode 0700) and verifies that copy, refuses a bundle older than the last one accepted, refuses archive members that are links, setuid files or leave the target, unpacks `<out>/context` with `airgap/{rpms,wheels,vendor}`, and records both in `<out>/.verified` |
 | `publish.sh <out> <pub>` | high | Re-verifies `<out>/bundle`, refuses to run if it or the context no longer matches `<out>/.verified`, checks each image directory holds the digest `bundle.json` claims, then pushes the base images and the context as an OCI source bundle to `clavis-transfer` and loads the wheels into the PyPI mirror |
 | `lib.sh` | both | Shared helpers (checksum command, context hash) |
 

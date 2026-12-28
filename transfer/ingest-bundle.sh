@@ -4,7 +4,8 @@
 # verify-bundle.sh accepts the whole bundle, and every later step reads the
 # verified copy, never the transfer media.
 #
-#   <out>/bundle/           the verified copy of the bundle (mode 0700)
+#   <out>/                  mode 0700, so only the ingesting user can change it
+#   <out>/bundle/           the verified copy of the bundle
 #   <out>/context/          the source tree at the bundle's commit
 #   <out>/context/airgap/   rpms/, wheels/ and vendor/ for the hermetic build
 #   <out>/.verified         SHA-256 of SHA256SUMS and of the unpacked context;
@@ -31,8 +32,12 @@ reject() { echo "REJECTED: $*" >&2; exit 1; }
 [[ -d "$SRC" ]] || die "no such bundle dir: $SRC"
 [[ ! -e "$OUT" ]] || die "$OUT exists; choose a new directory"
 
-umask 077
-mkdir -p "$OUT"
+# Only the top directory is private: the files inside keep ordinary modes,
+# because the build reads the context as a user ID other than the one that
+# unpacked it.
+mkdir -p "$(dirname "$OUT")"
+mkdir -m 0700 "$OUT"
+umask 022
 complete=false
 # A rejected or half-unpacked bundle leaves nothing behind.
 trap '[[ $complete == true ]] || rm -rf "$OUT"' EXIT
