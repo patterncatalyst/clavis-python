@@ -86,13 +86,13 @@ cp "$OUT"/wheels/cryptography-*.tar.gz "$work/"
 # from those files, then vendor cryptography's crates with the same cargo the
 # high-side build will use. GNU tar writes a reproducible crates.tar.
 podman run --rm --pull=missing \
-  -v "$OUT/rpms:/out/rpms:Z" -v "$work:/work:Z" -v "$OUT:/out/top:Z" \
+  -v "$OUT:/out:Z" -v "$work:/work:Z" \
   "$build_base" bash -euo pipefail -c '
     dnf install -y -q --downloadonly --downloaddir=/out/rpms --setopt=install_weak_deps=False "$@" >/dev/null
     dnf install -y -q --disablerepo="*" --setopt=install_weak_deps=False /out/rpms/*.rpm >/dev/null
     mkdir /tmp/sdist && tar -xzf /work/cryptography-*.tar.gz -C /tmp/sdist --strip-components=1
     cargo vendor --quiet --locked --versioned-dirs --manifest-path /tmp/sdist/Cargo.toml /tmp/vendor >/dev/null
-    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C /tmp -cf /out/top/crates.tar vendor
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C /tmp -cf /out/crates.tar vendor
   ' rpms "${rpms[@]}"
 echo "$(find "$OUT/rpms" -type f | wc -l | tr -d ' ') rpms"
 
