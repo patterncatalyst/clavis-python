@@ -17,3 +17,6 @@ htmlcov/
 .DS_Store
 *.local.md
 .env
+# Filled from a verified transfer bundle (airgap/README.md)
+airgap/*
+!airgap/README.md
