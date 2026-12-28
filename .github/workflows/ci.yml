@@ -64,6 +64,8 @@ jobs:
           exit $rc
       - name: Shell scripts
         run: shellcheck --severity=warning scripts/*.sh transfer/*.sh tests/*.sh
+      - name: Transfer gate rejects tampered bundles (offline)
+        run: tests/test_transfer.sh
 
   base-gate:
     runs-on: ubuntu-latest

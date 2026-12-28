@@ -93,6 +93,9 @@ COPY --from=build /f /f"
 expect "stage referenced by index"            pass "FROM $A
 FROM $A
 COPY --from=0 /etc/os-release /x"
+# Fails if --network=none is dropped: the runner has a network, so the connect would succeed.
+expect "RUN steps have no network"            pass "FROM $A
+RUN ! (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null"
 
 # Approval list itself
 expect "unpinned entry in the approved list"  "is not a registry reference pinned by digest" "FROM $A" "registry.access.redhat.com/ubi10/ubi-minimal:10.3"
