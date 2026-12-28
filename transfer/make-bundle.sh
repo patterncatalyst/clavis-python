@@ -88,9 +88,10 @@ cp "$OUT"/wheels/cryptography-*.tar.gz "$work/"
 podman run --rm --pull=missing \
   -v "$OUT:/out:Z" -v "$work:/work:Z" \
   "$build_base" bash -euo pipefail -c '
-    dnf install -y -q --downloadonly --downloaddir=/out/rpms --setopt=install_weak_deps=False "$@" >/dev/null
-    # dnf deletes the packages it installs from (keepcache=0), so install a copy.
-    cp -r /out/rpms /tmp/rpms
+    # The later install empties dnf'"'"'s download directory, so download to a
+    # scratch directory and copy the closure into the bundle first.
+    dnf install -y -q --downloadonly --downloaddir=/tmp/rpms --setopt=install_weak_deps=False "$@" >/dev/null
+    cp /tmp/rpms/*.rpm /out/rpms/
     dnf install -y -q --disablerepo="*" --setopt=install_weak_deps=False /tmp/rpms/*.rpm >/dev/null
     mkdir /tmp/sdist && tar -xzf /work/cryptography-*.tar.gz -C /tmp/sdist --strip-components=1
     cargo vendor --quiet --locked --versioned-dirs --manifest-path /tmp/sdist/Cargo.toml /tmp/vendor >/dev/null
