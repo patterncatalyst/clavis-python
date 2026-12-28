@@ -66,6 +66,12 @@ jobs:
         run: shellcheck --severity=warning scripts/*.sh transfer/*.sh tests/*.sh
       - name: Transfer gate rejects tampered bundles (offline)
         run: tests/test_transfer.sh
+      - uses: actions/checkout@v5
+        with:
+          repository: patterncatalyst/clavis-gitops
+          path: _clavis-gitops
+      - name: Base-image pins agree across Containerfile, Build, SURVEY and clavis-gitops
+        run: CLAVIS_GITOPS=_clavis-gitops tests/test_pins.sh
 
   base-gate:
     runs-on: ubuntu-latest

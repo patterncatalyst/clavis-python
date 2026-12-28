@@ -33,6 +33,9 @@ reject() { echo "REJECTED: $*" >&2; exit 1; }
 
 umask 077
 mkdir -p "$OUT"
+complete=false
+# A rejected or half-unpacked bundle leaves nothing behind.
+trap '[[ $complete == true ]] || rm -rf "$OUT"' EXIT
 BUNDLE=$OUT/bundle
 # -P copies symlinks as symlinks, so verify-bundle.sh sees and rejects them.
 cp -RP "$SRC" "$BUNDLE"
@@ -82,6 +85,7 @@ printf '%s %s\n' "$sums" "$(context_sum "$ctx")" >"$OUT/.verified"
 
 mkdir -p "$STATE"
 printf '%s %s %s\n' "$created" "$commit" "$sums" >"$STATE/last-accepted"
+complete=true
 
 echo "context: $ctx"
 echo "  commit $commit, created $created"

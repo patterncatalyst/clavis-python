@@ -33,8 +33,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 for tool in git uv python3 podman skopeo openssl; do
   command -v "$tool" >/dev/null || die "$tool not found"
 done
-if command -v sha256sum >/dev/null; then sha() { sha256sum "$@"; }
-else sha() { shasum -a 256 "$@"; }; fi
+# shellcheck source=transfer/lib.sh
+. "$(dirname "$0")/lib.sh"
 
 [[ -r "$KEY" ]] || die "cannot read signing key: $KEY"
 case "$(ls -l "$KEY" | cut -c5-10)" in
@@ -69,7 +69,9 @@ if [[ "$DRY_RUN" == true ]]; then
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+complete=false
+# A half-written bundle is unsigned and useless; remove it on failure.
+trap 'rm -rf "$work"; [[ $complete == true ]] || rm -rf "$OUT"' EXIT
 umask 022
 mkdir -p "$OUT/wheels" "$OUT/rpms" "$OUT/images"
 
@@ -106,9 +108,7 @@ echo "$(find "$OUT/rpms" -type f | wc -l | tr -d ' ') rpms"
 echo "== base images"
 image_json=()
 for ref in "${images[@]}"; do
-  repo=${ref%@*}
-  name=${repo#*/}
-  name=${name//\//-}
+  name=$(mirror_name "$ref")
   skopeo copy --quiet --all --preserve-digests "docker://$ref" "dir:$OUT/images/$name"
   image_json+=("{\"ref\":\"$ref\",\"dir\":\"images/$name\"}")
   echo "$name"
@@ -123,4 +123,5 @@ echo "== SHA256SUMS and signature"
 (cd "$OUT" && find . -type f -print | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do sha "$f"; done >"$work/SHA256SUMS")
 mv "$work/SHA256SUMS" "$OUT/SHA256SUMS"
 openssl dgst -sha256 -sign "$KEY" -out "$OUT/SHA256SUMS.sig" "$OUT/SHA256SUMS"
+complete=true
 echo "bundle $OUT: $(wc -l <"$OUT/SHA256SUMS" | tr -d ' ') files, $(du -sh "$OUT" | cut -f1)"

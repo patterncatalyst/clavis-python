@@ -104,7 +104,7 @@ rm -rf "$CLAVIS_TRANSFER_STATE"  # the cases below test other checks
 b=$(fresh modified); echo tampered >>"$b/wheels/demo-1.0-py3-none-any.whl"
 expect reject:"checksum mismatch" "a file changed after signing" "$verify" "$b" "$pub"
 expect reject:"checksum mismatch" "ingest refuses that bundle" "$ingest" "$b" "$pub" "$work/ingest-bad"
-[[ ! -e "$work/ingest-bad/context" ]] || { echo "FAIL  ingest unpacked a rejected bundle"; fails=$((fails + 1)); }
+[[ ! -e "$work/ingest-bad" ]] || { echo "FAIL  ingest left a rejected bundle behind"; fails=$((fails + 1)); }
 
 b=$(fresh extra); echo evil >"$b/wheels/evil-1.0-py3-none-any.whl"
 expect reject:"contents differ" "an extra file not in SHA256SUMS" "$verify" "$b" "$pub"
