@@ -21,7 +21,7 @@
 #   The runtime check is GET /crypto-selftest (libcrypto path + version).
 
 # ── Stage 1: build (needs a compiler and Rust; never shipped) ───────────────
-FROM registry.access.redhat.com/ubi10/ubi@sha256:7494c76b006644073236523ae5c1f5fb45755746848438ea614460fab0094767 AS build
+FROM registry.access.redhat.com/ubi10/ubi@sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552 AS build
 
 # AIRGAP=1 resolves every input from airgap/ in the build context, bind
 # mounted and never copied into a layer: rpms/, wheels/ (UV_FIND_LINKS) and
@@ -102,7 +102,7 @@ RUN --mount=type=bind,source=airgap,target=/airgap \
     /opt/uv/bin/uv pip uninstall --python $VENV_PY maturin setuptools hatchling pathspec pluggy tomlkit trove-classifiers
 
 # ── Stage 2: runtime (no compiler, no Rust) ─────────────────────────────────
-FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
+FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:8503e24454194aafb23003a8f6898b8a93cca93f9bcb4fb5324d47918057f3f3
 
 # A venv is not relocatable: it was built at /app/.venv and runs there.
 COPY --from=build --chown=1001:0 /app/.venv /app/.venv
