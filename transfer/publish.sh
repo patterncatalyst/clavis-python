@@ -46,6 +46,7 @@ while IFS=$'\t' read -r ref dir; do
   digest=${ref##*@}
   name=${dir#images/}
   [[ "$name" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "unsafe image name in bundle.json: $name"
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "image reference in bundle.json is not pinned by digest: $ref"
   # The copy keeps every manifest byte, so the pinned index digest holds. The
   # bundle signature already covered these files; the publisher's sigstore
   # attachments are not pushed (the internal registry does not take them).
