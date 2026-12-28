@@ -11,10 +11,13 @@
 # Includes every bypass found against the earlier parser-based gate. Each case
 # gets fresh storage, as a build pod does, so the approved image is pulled per
 # case (about a minute in total).
-# Needs: bash, buildah (rootless is fine), yq (mikefarah v4), network access to
-# registry.access.redhat.com. Run: tests/test_base_gate.sh
-# CI runs it inside the strategy's pinned buildah image, so the assertions hold
-# for the buildah version the cluster runs.
+# Needs: bash, buildah, yq (mikefarah v4), network access to
+# registry.access.redhat.com, and real root (uid 0 in the initial user
+# namespace, as the build pod has): the gate builds inside `unshare --user
+# --net --mount` with an identity uid map, which a rootless user cannot write.
+# CI runs it as root inside the strategy's pinned buildah image (rootful
+# podman), so the assertions hold for the buildah version the cluster runs. On
+# OpenShift, a root pod under pipelines-scc in a namespace with egress works.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)

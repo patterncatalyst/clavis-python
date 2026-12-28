@@ -34,8 +34,11 @@
 #                                (infrastructure/registry-auth.sh)
 #   The volumes are not overridable, and the BuildRun admission policy refuses
 #   BuildRun volumes anyway.
-# - Managed push: the strategy writes an OCI layout to shp-output-directory and
-#   Shipwright pushes it, then reports the digest in .status.output.digest.
+# - The step pushes the image itself (as the Java lane's strategy does) and
+#   writes the digest to the shp-image-digest result, which Shipwright reports
+#   in .status.output.digest. Shipwright's managed push would add an
+#   image-processing step that runs as root with DAC_OVERRIDE, which
+#   pipelines-scc does not allow.
 apiVersion: shipwright.io/v1beta1
 kind: ClusterBuildStrategy
 metadata:
@@ -69,6 +72,7 @@ spec:
       workingDir: $(params.shp-source-root)
       imagePullPolicy: Always
       securityContext:
+        runAsUser: 0
         capabilities:
           add: ["SETFCAP"]
       env:
@@ -86,8 +90,6 @@ spec:
           value: $(params.uv-find-links)
         - name: OUTPUT_TAG
           value: $(params.shp-output-image)
-        - name: OUTPUT_DIR
-          value: $(params.shp-output-directory)
         # buildah reads both from the environment; the gate block needs no flags.
         - name: CONTAINERS_REGISTRIES_CONF
           value: /etc/clavis/registries/registries.conf
@@ -103,6 +105,10 @@ spec:
         - name: registry-ca
           mountPath: /etc/containers/certs.d/image-registry.openshift-image-registry.svc:5000
           readOnly: true
+        # buildah overlays the build context for RUN --mount=type=bind; the
+        # overlay's upper directory cannot sit on the container's own overlayfs.
+        - name: buildah-tmp
+          mountPath: /var/tmp
       command: ["/bin/bash"]
       args:
         - -c
@@ -130,13 +136,21 @@ spec:
           done
           set +f
           (( n > 0 )) || { echo "approved-base-images is empty" >&2; exit 1; }
-          # --network=none: RUN steps get an empty network namespace.
-          b build --pull=never --network=none --signature-policy "$policy_dir/clavis-build-policy.json" \
+          # No network for RUN steps. Chroot isolation cannot take --network=none,
+          # so the build runs in new user, network and mount namespaces with an
+          # identity uid/gid map (root stays root, file owners keep their IDs).
+          # Chroot-isolated RUN steps share that namespace, which holds only a
+          # loopback device. The pulls above and the push below stay outside it.
+          unshare --user --net --mount --map-users=0:0:65536 --map-groups=0:0:65536 -- \
+            buildah --storage-driver="$STORAGE_DRIVER" build --pull=never \
+            --signature-policy "$policy_dir/clavis-build-policy.json" \
             --format oci --file "$CONTAINERFILE" \
             --build-arg "AIRGAP=$AIRGAP" --build-arg "UV_FIND_LINKS=$UV_FIND_LINKS" \
             --tag "$OUTPUT_TAG" "$CONTEXT"
           # END base-gate
-          b push "$OUTPUT_TAG" "oci:$OUTPUT_DIR"
+          b push --digestfile /tmp/image-digest "$OUTPUT_TAG" "docker://$OUTPUT_TAG"
+          tr -d '\n' </tmp/image-digest >"$(results.shp-image-digest.path)"
+          b images --format '{{.Size}}' "$OUTPUT_TAG" | head -n1 | tr -d '\n' >"$(results.shp-image-size.path)"
       resources:
         limits:
           cpu: "2"
@@ -163,3 +177,6 @@ spec:
         items:
           - key: config.json
             path: config.json
+    - name: buildah-tmp
+      overridable: false
+      emptyDir: {}

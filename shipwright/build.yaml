@@ -1,16 +1,21 @@
-# Build for clavis-python. Source and output are INTERNAL (air-gap): replace
-# the example hostnames with the internal Git (e.g. Gitea) and registry.
-# The output image is pushed and consumed BY DIGEST (BuildRun .status.output.digest).
+# Build for clavis-python on the high side. The source is the OCI source bundle
+# that transfer/publish.sh pushed after the transfer gate accepted a bundle:
+# the repository at the bundle's commit plus airgap/ (RPMs, wheels and sdists,
+# Rust crates). Only cluster admins push to clavis-transfer, and the high-side
+# build identity may only pull from it (clavis-gitops rbac-transfer.yaml).
+# Each BuildRun records the source digest it pulled in .status.sources.
+# The output is pushed and consumed BY DIGEST (BuildRun .status.output.digest).
 apiVersion: shipwright.io/v1beta1
 kind: Build
 metadata:
   name: clavis-python
+  namespace: clavis-highside
 spec:
   source:
-    type: Git
-    git:
-      url: https://git.internal.example/clavis/clavis-python.git
-      revision: main
+    type: OCI
+    ociArtifact:
+      image: image-registry.openshift-image-registry.svc:5000/clavis-transfer/clavis-python-source:ingested
+      pullSecret: clavis-registry-auth
     contextDir: .
   strategy:
     name: buildah-airgap
@@ -21,17 +26,18 @@ spec:
     - name: airgap
       value: "1"
     - name: uv-find-links
-      value: https://pypi.internal.example/flat/
+      value: /airgap/wheels
     # Approved base images (see docs/SURVEY.md): the only images the build can
-    # use. The strategy pulls these by digest, then builds with --pull=never.
+    # use. The strategy pulls these by digest through the clavis-transfer
+    # mirror, then builds with --pull=never.
     - name: approved-base-images
       value: >-
-        registry.access.redhat.com/ubi10/ubi@sha256:7494c76b006644073236523ae5c1f5fb45755746848438ea614460fab0094767
-        registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
+        registry.access.redhat.com/ubi10/ubi@sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552
+        registry.access.redhat.com/ubi10/python-314-minimal@sha256:8503e24454194aafb23003a8f6898b8a93cca93f9bcb4fb5324d47918057f3f3
   output:
-    image: registry.internal.example/clavis/clavis-python:build
-    pushSecret: internal-registry-push
-  timeout: 30m
+    # Internal OpenShift registry. The digest is read back from the BuildRun.
+    image: image-registry.openshift-image-registry.svc:5000/clavis-highside/clavis-python:build
+  timeout: 45m
   retention:
     succeededLimit: 3
     failedLimit: 3
