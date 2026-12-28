@@ -13,6 +13,7 @@
 # Usage: transfer/verify-bundle.sh [--dry-run] <bundle-dir> <trusted-public-key.pem>
 # Signature: openssl dgst -sha256 -sign <low-side key> -out SHA256SUMS.sig SHA256SUMS
 set -euo pipefail
+export LC_ALL=C  # byte ranges in the path checks
 
 DRY_RUN=false
 if [[ "${1:-}" == "--dry-run" ]]; then

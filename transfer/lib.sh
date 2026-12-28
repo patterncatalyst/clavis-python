@@ -34,14 +34,16 @@ bundle_field() { # <bundle-dir> <key>
 }
 
 # Archive members must stay inside the target directory: no absolute paths, no
-# "..", no newline in a name, nothing but regular files and directories, and
+# "..", no control character or backslash in a name, nothing but regular files and directories, and
 # no setuid, setgid or sticky bits.
 check_tar() { # <archive> <required-prefix or "">
   local long names bad
   long=$(tar -tvf "$1") || reject "$1 is not a readable tar archive"
   names=$(tar -tf "$1") || reject "$1 is not a readable tar archive"
-  [[ $(printf '%s\n' "$long" | wc -l) -eq $(printf '%s\n' "$names" | wc -l) ]] ||
-    reject "$1 holds a member name with a newline"
+  # tar lists control characters escaped with a backslash; a source tree has
+  # no backslash in a name, so any backslash marks a name to refuse.
+  bad=$(printf '%s\n' "$names" | grep -F '\' | head -3 || true)
+  [[ -z "$bad" ]] || reject "$1 holds a member name with a control character or backslash: $bad"
   bad=$(printf '%s\n' "$long" | awk '$1 !~ /^[-d]/ || $1 ~ /[sStT]/' | head -3)
   [[ -z "$bad" ]] || reject "$1 holds a link, special file or setuid bit: $bad"
   bad=$(printf '%s\n' "$names" | grep -E '^/|(^|/)\.\.(/|$)' | head -3 || true)

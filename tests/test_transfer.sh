@@ -167,6 +167,10 @@ b=$(fresh setuid)
 craft "$b/source.tar" airgap/README.md:f bin/tool:f:4755; sign "$b"
 expect reject:"link, special file or setuid" "ingest: a setuid member in source.tar" "$ingest" "$b" "$pub" "$work/ingest-suid"
 
+b=$(fresh ctrlname)
+craft "$b/source.tar" airgap/README.md:f "$(printf 'evil\nname'):f"; sign "$b"
+expect reject:"control character or backslash" "ingest: a newline in a member name" "$ingest" "$b" "$pub" "$work/ingest-ctrl"
+
 b=$(fresh badcrates); mkdir -p "$work/evil2/other"; echo x >"$work/evil2/other/f"
 tar -cf "$b/crates.tar" -C "$work/evil2" other; sign "$b"
 expect reject:"outside vendor/" "ingest: crates.tar outside vendor/" "$ingest" "$b" "$pub" "$work/ingest-crates"

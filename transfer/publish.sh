@@ -58,10 +58,11 @@ trap 'rm -rf "$tmp"; buildah rm "${ctr:-}" >/dev/null 2>&1 || true' EXIT
 chmod 0700 "$tmp"
 # The published context is unpacked again from the verified bundle, so
 # nothing changed in <ingest-out-dir>/context after ingest reaches the image.
-CTX=$IN/.publish-context
 umask 022  # the build reads the context as another user ID
-rm -rf "$CTX"
-trap 'rm -rf "$tmp" "$CTX"; buildah rm "${ctr:-}" >/dev/null 2>&1 || true' EXIT
+CTX=$(mktemp -d "$IN/.publish-context.XXXXXX")
+chmod 0755 "$CTX"
+# The bundle may hold read-only directories; make them removable first.
+trap 'rm -rf "$tmp"; chmod -R u+rwX "$CTX" 2>/dev/null; rm -rf "$CTX"; buildah rm "${ctr:-}" >/dev/null 2>&1 || true' EXIT
 unpack_context "$BUNDLE" "$CTX"
 # Trust the route's certificate through the cluster's public ingress CA bundle.
 mkdir "$tmp/certs"
