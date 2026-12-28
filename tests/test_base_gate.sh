@@ -11,10 +11,13 @@
 # Includes every bypass found against the earlier parser-based gate. Each case
 # gets fresh storage, as a build pod does, so the approved image is pulled per
 # case (about a minute in total).
-# Needs: bash, buildah (rootless is fine), yq (mikefarah v4), network access to
-# registry.access.redhat.com. Run: tests/test_base_gate.sh
-# CI runs it inside the strategy's pinned buildah image, so the assertions hold
-# for the buildah version the cluster runs.
+# Needs: bash, buildah, yq (mikefarah v4), network access to
+# registry.access.redhat.com, and real root (uid 0 in the initial user
+# namespace, as the build pod has): the gate builds inside `unshare --user
+# --net --mount` with an identity uid map, which a rootless user cannot write.
+# CI runs it as root inside the strategy's pinned buildah image (rootful
+# podman), so the assertions hold for the buildah version the cluster runs. On
+# OpenShift, a root pod under pipelines-scc in a namespace with egress works.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,10 +34,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-yq '.spec.steps[] | select(.name == "build") | .args[1]' \
+# The pull and build steps run in separate containers that share storage; the
+# test runs their two blocks in sequence.
+yq '.spec.steps[] | select(.name == "pull" or .name == "build") | .args[1]' \
   "$here/shipwright/clusterbuildstrategy-buildah-airgap.yaml" |
   sed -n '/# BEGIN base-gate/,/# END base-gate/p' >"$work/gate.sh"
-grep -q 'END base-gate' "$work/gate.sh" || { echo "base-gate block not found in strategy"; exit 1; }
+[[ $(grep -c 'END base-gate' "$work/gate.sh") -eq 2 ]] || { echo "base-gate pull and build blocks not found in strategy"; exit 1; }
 
 # A small approved base: ubi10/ubi-minimal 10.3, pinned by digest.
 APPROVED_REF="registry.access.redhat.com/ubi10/ubi-minimal@sha256:e4afdd8e55559329964e4935c83bfe0dafe65dd3ece550c4e5f531127b6c31ae"
@@ -44,6 +49,13 @@ export CONTAINERS_STORAGE_CONF="$work/storage.conf" STORAGE_DRIVER=vfs TMPDIR="$
 export AIRGAP=1 UV_FIND_LINKS=http://unused.invalid/ OUTPUT_TAG=localhost/gate-test:latest
 export CONTEXT="$work/ctx" CONTAINERFILE="$work/ctx/Containerfile"
 mkdir -p "$CONTEXT"
+# Canary credential at the path the pull and push steps mount it, exported the
+# way those steps export it. The build block must hide both from RUN steps.
+if [[ ! -e /etc/clavis/registry-auth/config.json ]]; then
+  mkdir -p /etc/clavis/registry-auth
+  printf '{"auths":{"canary.invalid":{"auth":"Y2FuYXJ5OmNhbmFyeQ=="}}}' >/etc/clavis/registry-auth/config.json
+fi
+export REGISTRY_AUTH_FILE=/etc/clavis/registry-auth/config.json
 OPEN='{"default":[{"type":"insecureAcceptAnything"}]}'
 printf '%s' "$OPEN" >"$work/open.json"
 
@@ -93,6 +105,18 @@ COPY --from=build /f /f"
 expect "stage referenced by index"            pass "FROM $A
 FROM $A
 COPY --from=0 /etc/os-release /x"
+# Fails if --network=none is dropped: the runner has a network, so the connect would succeed.
+expect "RUN steps have no network"            pass "FROM $A
+RUN ! (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null"
+# A RUN step must not reach a credential through another process's root or
+# environment. buildah drops CAP_SYS_PTRACE for RUN steps, which already makes
+# those unreadable; the build block's tmpfs cover and unset are the second
+# layer, for a step that escapes its chroot, and this case cannot observe them.
+expect "RUN steps cannot read a credential"   pass "FROM $A
+RUN for f in /proc/[0-9]*/root/etc/clavis/registry-auth/config.json /proc/[0-9]*/root/var/run/secrets/kubernetes.io/serviceaccount/token; do \\
+      if cat \"\$f\" >/dev/null 2>&1; then echo \"readable: \$f\"; exit 1; fi; done; \\
+    for e in /proc/[0-9]*/environ; do \\
+      case \"\$(tr '\\0' ' ' <\"\$e\" 2>/dev/null)\" in *REGISTRY_AUTH_FILE*) echo \"in environ: \$e\"; exit 1;; esac; done"
 
 # Approval list itself
 expect "unpinned entry in the approved list"  "is not a registry reference pinned by digest" "FROM $A" "registry.access.redhat.com/ubi10/ubi-minimal:10.3"

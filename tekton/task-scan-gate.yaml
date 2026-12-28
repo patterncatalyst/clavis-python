@@ -27,7 +27,6 @@ spec:
   steps:
     - name: roxctl-image-check
       image: registry.redhat.io/advanced-cluster-security/rhacs-roxctl-rhel9@sha256:a21ca54eb85b3847852d7f7e80fe71e623d45d9e1fb267f992cdb005e8907ed4 # Red Hat roxctl 5.0.2, matches Central 5.0.2; mirror internally
-      command: ["roxctl"]
       env:
         - name: ROX_API_TOKEN
           valueFrom:
@@ -36,20 +35,34 @@ spec:
               key: token
         - name: ROX_CA_CERT_FILE
           value: /etc/stackrox-ca/ca.pem
+        - name: CENTRAL
+          value: $(params.central-endpoint)
+        - name: IMAGE
+          value: $(params.image-url)@$(params.image-digest)
+        # Central delegates internal-registry scans to Sensor, which reads the
+        # image with this namespace's pull secrets (taken from the TaskRun).
+        - name: NAMESPACE
+          value: $(context.taskRun.namespace)
+        # roxctl must match Central; a skewed client can misread policy results.
+        # Bump together with the image digest above.
+        - name: ROXCTL_EXPECTED
+          value: "5.0.2"
       volumeMounts:
         - name: central-ca
           mountPath: /etc/stackrox-ca
           readOnly: true
-      args:
-        - image
-        - check
-        - --endpoint=$(params.central-endpoint)
-        - --image=$(params.image-url)@$(params.image-digest)
-        - --output=table
-        - --send-notifications=false
-        # Central delegates internal-registry scans to Sensor, which reads the
-        # image with this namespace's pull secrets (taken from the TaskRun).
-        - --namespace=$(context.taskRun.namespace)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        have="$(roxctl version)"
+        if [ "$have" != "$ROXCTL_EXPECTED" ]; then
+          echo "roxctl is $have; this gate needs $ROXCTL_EXPECTED to match Central" >&2
+          exit 1
+        fi
+        args=(image check --endpoint "$CENTRAL" --image "$IMAGE" --namespace "$NAMESPACE" --output table --send-notifications=false)
+        echo "roxctl ${args[*]}"
+        # roxctl exits non-zero when an enforced build-stage policy fails.
+        roxctl "${args[@]}"
   volumes:
     - name: central-ca
       configMap:

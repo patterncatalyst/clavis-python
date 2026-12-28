@@ -4,8 +4,8 @@ Shipwright v0.20.0 resources for the air-gapped Python build.
 
 | File | Purpose |
 |---|---|
-| `clusterbuildstrategy-buildah-airgap.yaml` | buildah strategy with the base-image gate (below). Passes `AIRGAP=1` and `UV_FIND_LINKS` build args |
-| `build.yaml` | `Build` for this repo; internal Git source, internal registry output |
+| `clusterbuildstrategy-buildah-airgap.yaml` | buildah strategy with the base-image gate and no network for RUN steps (below) |
+| `build.yaml` | `Build` for this repo: the OCI source bundle in `clavis-transfer` as source, the internal registry as output |
 | `buildrun.yaml` | Example `BuildRun` |
 
 The base-image gate: the strategy checks that its storage starts empty, pulls
@@ -14,7 +14,6 @@ then builds with `--pull=never` and a signature policy that rejects every
 transport. buildah refuses any other image named by `FROM`, `COPY --from` or
 `RUN --mount from=`, and any image read from a file in the source tree.
 `approved-base-images` has no default, so a Build that omits it is rejected.
-`tests/test_base_gate.sh` runs the gate with the strategy's pinned buildah image.
 
 The list is only as trustworthy as whoever applies `build.yaml`: the build never
 applies its own Build. The clavis-gitops admission policies stop a BuildRun from
@@ -22,18 +21,33 @@ overriding the Build's parameters, env, source or output.
 
 How the air-gap constraints are enforced:
 
-- The Containerfile, not the strategy, runs `uv pip install --require-hashes` against a `requirements.txt`
-  exported from the committed `uv.lock`. With `AIRGAP=1` it adds `--no-index --find-links
-  $UV_FIND_LINKS`, so wheels and sdists come only from the internal mirror and every file is
-  hash-checked. A Containerfile that drops those flags still reaches only the
-  internal mirror, because the egress policy blocks everything else.
-- Base images are referenced by digest. The strategy pulls them from inside the build pod,
-  so it uses the step image's `registries.conf`, not the node's mirror settings. An
-  air-gapped run needs the approved images mirrored to the internal registry and a
-  `registries.conf` that maps `registry.access.redhat.com` to that mirror.
-- `cryptography` needs Rust crates from an internal crate mirror (`build-inputs/cargo-config.airgap.toml`, staged to `build/` in the image).
-- The build output is consumed by digest, read from `BuildRun.status.output.digest`.
+- **Three steps, one storage volume.** `pull` holds the registry credential and
+  pulls the approved bases; `build` has no credential; `push` holds it again
+  and pushes the result.
+- **No network and no secrets for RUN steps.** The build step runs buildah
+  inside new user, network and mount namespaces (`unshare`) with an identity
+  uid map. Chroot isolation cannot take `--network=none`, and its RUN steps
+  share that network namespace, which holds only a loopback device. Inside the
+  mount namespace an empty tmpfs covers every credential path in the pod (the
+  service account token, Tekton's copied credentials, any secret Shipwright
+  mounts), so a RUN step that escaped its chroot would still find none.
+- **Base images** come from `clavis-transfer` through the `registries.conf` that
+  clavis-gitops `infrastructure/buildah-airgap.yaml` provides, one digest-only
+  mirror entry per image. The pull step also mounts that file's service CA and
+  the `clavis-registry-auth` credential. The volumes are not overridable.
+- **Everything else** (RPMs, wheels and sdists, crates) is in the source bundle
+  under `airgap/`, filled from a verified transfer bundle (`../transfer/`).
+- The push step pushes the image itself and writes the digest to the
+  `shp-image-digest` result. Shipwright's managed push adds a step that runs as
+  root with `DAC_OVERRIDE`, which `pipelines-scc` refuses.
+- The build output is consumed by digest, read from
+  `BuildRun.status.output.digest`. The build TaskRun's result
+  `shp-source-default-image-digest` records which source bundle it built.
 
-Validation status: the strategy and Build pass server-side validation on OpenShift Local,
-and the gate passes its tests in the pinned buildah image. No BuildRun has run on a cluster
-yet.
+`tests/test_base_gate.sh` runs the pull and build blocks with the strategy's
+pinned buildah image, including RUN steps that fail if they can reach the
+network or read a credential. It needs
+real root, as the build pod has: CI runs it in rootful podman.
+
+Validation status: built on OpenShift Local 4.22.14 from a verified bundle, in
+the deny-egress namespace (the clavis site's module 12).

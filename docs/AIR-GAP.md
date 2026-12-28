@@ -1,16 +1,18 @@
 # Air-gap build contract
 
-Production builds pull nothing from the public internet.
+Production builds pull nothing from the public internet, and their RUN steps have no network.
 
 | Input | Source on the high side | Mechanism |
 |---|---|---|
-| Base images (by digest) | Internal registry | `registries.conf` mirror for `registry.access.redhat.com`; images carried with `oc mirror` v2 |
-| Python wheels and sdists | Internal flat PyPI mirror | `uv pip install --no-index --find-links $UV_FIND_LINKS --require-hashes` |
-| Build tools (maturin, setuptools, hatchling, uv) | Same mirror | Hash-pinned in `build-inputs/*.txt` (staged to `build/` in the image) |
-| Rust crates for `cryptography` | Internal crate mirror | `build-inputs/cargo-config.airgap.toml` (staged to `build/` in the image) |
+| Base images (by digest) | `clavis-transfer` in the internal registry | `registries.conf` mirror entry per image, digest-only, mounted in the build step |
+| Build-stage RPMs | `airgap/rpms` in the build context | `dnf install --disablerepo='*'` with `localpkg_gpgcheck=1` |
+| Python wheels and sdists | `airgap/wheels` in the build context | `uv pip install --no-index --find-links /airgap/wheels --require-hashes` |
+| Build tools (maturin, setuptools, hatchling, uv) | Same directory | Hash-pinned in `build-inputs/*.txt` (staged to `build/` in the image) |
+| Rust crates for `cryptography` | `airgap/vendor` in the build context | `build-inputs/cargo-config.airgap.toml`: vendored directory source, offline |
+| Source | OCI source bundle in `clavis-transfer` | Shipwright `source.type: OCI` |
 
-Switches: `--build-arg AIRGAP=1 --build-arg UV_FIND_LINKS=<url>` (see `scripts/build-airgap.sh` and `shipwright/`).
+Everything under `airgap/` and the source bundle come from one signed transfer bundle (see `transfer/`). The Containerfile bind-mounts `airgap/` in the steps that use it, so nothing from it lands in an image layer.
 
-`--require-hashes` makes uv refuse any file whose hash is not in `uv.lock`. `uv.lock` is fully hashed; the Containerfile exports it to a hashed `requirements.txt` at build time.
+Switches: `--build-arg AIRGAP=1` (see `scripts/build-airgap.sh` and `shipwright/`). `UV_FIND_LINKS` defaults to `/airgap/wheels`.
 
-Known gap: the `cryptography` sdist does not vendor its crates, so the Rust build needs the crate mirror. Cargo verifies crates against the sdist's `Cargo.lock` checksums. Curating the crate bundle is part of the transfer gate (r01). Local online builds fetch crates from crates.io.
+`--require-hashes` makes uv refuse any file whose hash is not in `uv.lock`. `uv.lock` is fully hashed; the Containerfile exports it to a hashed `requirements.txt` at build time. Cargo verifies vendored crates against the `cryptography` sdist's `Cargo.lock`.

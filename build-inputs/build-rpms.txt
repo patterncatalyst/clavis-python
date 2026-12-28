@@ -1,0 +1,11 @@
+# Build-stage RPMs (the runtime stage installs none). The Containerfile installs
+# these from the UBI repos when AIRGAP=0; transfer/make-bundle.sh downloads the
+# same list's closure inside the pinned build base for the air-gapped build.
+python3.14
+python3.14-devel
+gcc
+redhat-rpm-config
+libffi-devel
+openssl-devel
+cargo
+pkg-config

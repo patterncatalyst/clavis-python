@@ -5,7 +5,8 @@ metadata:
 spec:
   description: >-
     Generate a CycloneDX SBOM for image@digest with Syft (images in the INTERNAL
-    registry). Python dist-info metadata is what Scanner V4 later matches against.
+    registry) and push it beside the image as <repo>:sha256-<hex>.sbom with
+    ORAS. Python dist-info metadata is what Scanner V4 later matches against.
   params:
     - name: image-url
       type: string
@@ -31,3 +32,27 @@ spec:
         - registry:$(params.image-url)@$(params.image-digest)
         - -o
         - cyclonedx-json=$(workspaces.sbom.path)/sbom.cdx.json
+    - name: attach
+      image: image-registry.openshift-image-registry.svc:5000/clavis-tools/oras # ORAS on UBI 10, built from clavis-gitops tools/oras; digest added at apply time
+      env:
+        - name: DOCKER_CONFIG
+          value: $(workspaces.registry-auth.path)
+        - name: REPO
+          value: $(params.image-url)
+        - name: DIGEST
+          value: $(params.image-digest)
+      workingDir: $(workspaces.sbom.path)
+      script: |
+        #!/bin/sh
+        set -eu
+        case "$DIGEST" in
+          sha256:*) hex=${DIGEST#sha256:} ;;
+          *) echo "unexpected digest: $DIGEST" >&2; exit 1 ;;
+        esac
+        case "$hex" in
+          *[!0-9a-f]*|"") echo "unexpected digest: $DIGEST" >&2; exit 1 ;;
+        esac
+        [ "${#hex}" -eq 64 ] || { echo "unexpected digest: $DIGEST" >&2; exit 1; }
+        oras push --artifact-type application/vnd.cyclonedx+json \
+          --annotation "dev.clavis.sbom.subject=$REPO@$DIGEST" \
+          "$REPO:sha256-$hex.sbom" sbom.cdx.json:application/vnd.cyclonedx+json

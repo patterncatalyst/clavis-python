@@ -1,14 +1,14 @@
 # clavis-python: UBI-only, FIPS-oriented, air-gap-ready multi-stage build.
 #
 # Base images are referenced BY DIGEST (docs/SURVEY.md holds tag -> digest).
-# PRODUCTION (high side): base images AND every wheel/sdist/crate come from the
-# INTERNAL mirror only. Base images resolve through a registries.conf mirror
-# entry for registry.access.redhat.com on the build host/cluster (digest refs
-# are unchanged); wheels via the internal index. Nothing here reaches the
-# public internet in a production build. LOCAL verification may build online.
+# HIGH SIDE (AIRGAP=1): hermetic. Base images resolve through a registries.conf
+# mirror entry for registry.access.redhat.com (digest refs are unchanged).
+# Every other input (RPMs, wheels and sdists, Rust crates) is read from
+# airgap/ in the build context, filled from a verified transfer bundle (see
+# transfer/), and the build runs with --network=none. LOCAL builds may run online.
 #
 # Build (local, online):   podman build -f Containerfile -t clavis-python:dev .
-# Build (high side):       see shipwright/ and scripts/build-airgap.sh
+# Build (high side):       see shipwright/, transfer/ and scripts/build-airgap.sh
 #
 # Why --no-binary for cryptography and cffi:
 #   manylinux wheels of `cryptography` bundle their OWN statically linked
@@ -21,32 +21,42 @@
 #   The runtime check is GET /crypto-selftest (libcrypto path + version).
 
 # ── Stage 1: build (needs a compiler and Rust; never shipped) ───────────────
-FROM registry.access.redhat.com/ubi10/ubi@sha256:7494c76b006644073236523ae5c1f5fb45755746848438ea614460fab0094767 AS build
+FROM registry.access.redhat.com/ubi10/ubi@sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552 AS build
 
-# Internal PyPI mirror (simple index) for production. Empty = public index
-# (LOCAL verification only). When AIRGAP=1 the build uses --no-index and
-# resolves hashed files only from UV_FIND_LINKS (the internal flat mirror).
+# AIRGAP=1 resolves every input from airgap/ in the build context, bind
+# mounted and never copied into a layer: rpms/, wheels/ (UV_FIND_LINKS) and
+# vendor/ (Rust crates). AIRGAP=0 uses the public repos and index (LOCAL
+# only); UV_DEFAULT_INDEX may name another index for that mode.
 ARG AIRGAP=0
 ARG UV_DEFAULT_INDEX=
-ARG UV_FIND_LINKS=
+ARG UV_FIND_LINKS=/airgap/wheels
 
 USER 0
-RUN dnf install -y --setopt=install_weak_deps=False \
-        python3.14 python3.14-devel gcc redhat-rpm-config libffi-devel \
-        openssl-devel cargo pkg-config \
-    && dnf clean all
-
 WORKDIR /app
 # Build inputs live in build-inputs/ in the repo (the bare name build/ is
 # gitignored for build output, so committing inputs there would silently drop
 # them on a fresh clone). They are staged to ./build/ inside the image.
 COPY build-inputs/ ./build/
 
+# Build-stage RPMs, listed once in build-rpms.txt. AIRGAP=1 installs the
+# closure carried in the bundle with no repo enabled, and checks every RPM
+# against the Red Hat release key that ships in the base image.
+RUN --mount=type=bind,source=airgap,target=/airgap \
+    set -eu; \
+    if [ "$AIRGAP" = 1 ]; then \
+        rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release; \
+        dnf install -y --disablerepo='*' --setopt=install_weak_deps=False \
+            --setopt=localpkg_gpgcheck=1 /airgap/rpms/*.rpm; \
+    else \
+        dnf install -y --setopt=install_weak_deps=False $(grep -v '^#' build/build-rpms.txt); \
+    fi; \
+    dnf clean all
+
 # Bootstrap uv from a hash-pinned requirement (no unhashed tool installs).
-# The UV_INDEX_FLAGS are resolved per mode below.
 ENV UV_LINK_MODE=copy UV_NO_CACHE=1 UV_PYTHON=/usr/bin/python3.14 \
     UV_PYTHON_DOWNLOADS=never
-RUN python3.14 -m venv /opt/uv && \
+RUN --mount=type=bind,source=airgap,target=/airgap \
+    python3.14 -m venv /opt/uv && \
     if [ "$AIRGAP" = 1 ]; then \
         /opt/uv/bin/python -m pip install --no-index --find-links "$UV_FIND_LINKS" \
             --require-hashes -r build/uv-bootstrap.txt; \
@@ -58,7 +68,8 @@ RUN python3.14 -m venv /opt/uv && \
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 
-# Air-gap cargo config: cryptography's Rust crates come from the internal mirror.
+# Air-gap cargo config: cryptography's Rust crates come from airgap/vendor, and
+# cargo checks each one against the sdist's Cargo.lock checksums.
 RUN if [ "$AIRGAP" = 1 ]; then \
         mkdir -p "$HOME/.cargo" && cp build/cargo-config.airgap.toml "$HOME/.cargo/config.toml"; \
     fi
@@ -70,12 +81,13 @@ RUN /opt/uv/bin/uv export --frozen --no-dev --no-emit-project --format requireme
 
 RUN /opt/uv/bin/uv venv /app/.venv --python /usr/bin/python3.14
 
-# AIRGAP=1 -> `--no-index --find-links <internal mirror>`; else public index.
+# AIRGAP=1 -> `--no-index --find-links /airgap/wheels`; else public index.
 # (shell variable, expanded in the RUN steps below)
 ENV VENV_PY=/app/.venv/bin/python
 # 1) build tools (hashed), 2) cffi from source, 3) the full hashed set (cffi is
 #    already installed), cryptography from source against system OpenSSL, 4) the app itself, 5) drop the build tools.
-RUN set -eu; \
+RUN --mount=type=bind,source=airgap,target=/airgap \
+    set -eu; \
     if [ "$AIRGAP" = 1 ]; then \
         FLAGS="--no-index --find-links $UV_FIND_LINKS"; \
     else \
@@ -90,7 +102,7 @@ RUN set -eu; \
     /opt/uv/bin/uv pip uninstall --python $VENV_PY maturin setuptools hatchling pathspec pluggy tomlkit trove-classifiers
 
 # ── Stage 2: runtime (no compiler, no Rust) ─────────────────────────────────
-FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
+FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:8503e24454194aafb23003a8f6898b8a93cca93f9bcb4fb5324d47918057f3f3
 
 # A venv is not relocatable: it was built at /app/.venv and runs there.
 COPY --from=build --chown=1001:0 /app/.venv /app/.venv

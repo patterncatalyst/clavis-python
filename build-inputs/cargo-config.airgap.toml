@@ -1,16 +1,14 @@
-# Air-gap cargo config: cryptography's sdist does NOT vendor its Rust crates.
-# On the high side, crates come from an internal crate mirror (a `cargo vendor`
-# tree curated on the low side and carried through the transfer gate, or a
-# sparse-registry mirror). Edit `registry` to the internal mirror URL.
-# Selected by `--build-arg AIRGAP=1` (see Containerfile).
+# Air-gap cargo config, selected by `--build-arg AIRGAP=1` (see Containerfile).
+# cryptography's sdist does not vendor its Rust crates. transfer/make-bundle.sh
+# runs `cargo vendor --locked` against the sdist's Cargo.lock on the low side,
+# the crates cross in the signed bundle, and the ingest step unpacks them to
+# airgap/vendor in the build context. Cargo checks every vendored crate against
+# the checksums in Cargo.lock, and offline mode stops any registry lookup.
 [source.crates-io]
-replace-with = "internal-mirror"
+replace-with = "vendored-sources"
 
-[source.internal-mirror]
-registry = "sparse+https://crates.mirror.internal.example/index/"
+[source.vendored-sources]
+directory = "/airgap/vendor"
 
 [net]
-offline = false
-
-[registries.internal-mirror]
-index = "sparse+https://crates.mirror.internal.example/index/"
+offline = true
