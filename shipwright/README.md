@@ -29,8 +29,8 @@ How the air-gap constraints are enforced:
   uid map. Chroot isolation cannot take `--network=none`, and its RUN steps
   share that network namespace, which holds only a loopback device. Inside the
   mount namespace an empty tmpfs covers every credential path in the pod (the
-  service account token, Tekton's copied credentials, Shipwright's pull
-  secret), so a RUN step that escaped its chroot would still find none.
+  service account token, Tekton's copied credentials, any secret Shipwright
+  mounts), so a RUN step that escaped its chroot would still find none.
 - **Base images** come from `clavis-transfer` through the `registries.conf` that
   clavis-gitops `infrastructure/buildah-airgap.yaml` provides, one digest-only
   mirror entry per image. The pull step also mounts that file's service CA and

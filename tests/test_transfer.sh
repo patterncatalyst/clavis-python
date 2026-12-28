@@ -23,6 +23,7 @@ sign() { # <bundle>: rewrite SHA256SUMS over every file and sign it
   openssl dgst -sha256 -sign "$work/key/transfer-key.pem" -out "$1/SHA256SUMS.sig" "$1/SHA256SUMS"
 }
 
+COMMIT=0123456789abcdef0123456789abcdef01234567
 key_id=$(openssl pkey -pubin -in "$work/key/transfer-key.pub.pem" -outform DER | sha | cut -c1-64)
 
 fresh() { # <name> [created]: a minimal valid bundle
@@ -35,7 +36,7 @@ fresh() { # <name> [created]: a minimal valid bundle
   tar -cf "$b/crates.tar" -C "$src" vendor
   echo rpm >"$b/rpms/demo-1.0-1.el10.x86_64.rpm"
   echo whl >"$b/wheels/demo-1.0-py3-none-any.whl"
-  printf '{"commit":"0123abcd","created":"%s","key_id":"%s"}\n' "$created" "$key_id" >"$b/bundle.json"
+  printf '{"commit":"%s","created":"%s","key_id":"%s"}\n' "$COMMIT" "$created" "$key_id" >"$b/bundle.json"
   sign "$b"
   echo "$b"
 }
@@ -88,9 +89,8 @@ expect accept "ingest unpacks a verified bundle" "$ingest" "$b" "$pub" "$work/in
    -f "$work/ingest-ok/context/airgap/rpms/demo-1.0-1.el10.x86_64.rpm" &&
    -f "$work/ingest-ok/.verified" ]] ||
   { echo "FAIL  ingest did not lay out airgap/ and .verified"; fails=$((fails + 1)); }
-read -r _ ctx_sum <"$work/ingest-ok/.verified"
-[[ "$ctx_sum" == "$(context_sum "$work/ingest-ok/context")" ]] ||
-  { echo "FAIL  .verified does not match the context"; fails=$((fails + 1)); }
+[[ "$(cat "$work/ingest-ok/.verified")" == "$(sha "$work/ingest-ok/bundle/SHA256SUMS" | cut -c1-64)" ]] ||
+  { echo "FAIL  .verified does not name the accepted SHA256SUMS"; fails=$((fails + 1)); }
 expect accept "the same bundle ingested again" "$ingest" "$b" "$pub" "$work/ingest-again"
 
 b=$(fresh older 2026-12-27T12:00:00Z)
@@ -99,6 +99,16 @@ expect reject:"is not newer than the last accepted" "ingest refuses an older bun
 
 b=$(fresh newer 2026-12-29T12:00:00Z)
 expect accept "ingest accepts a newer bundle" "$ingest" "$b" "$pub" "$work/ingest-newer"
+
+b=$(fresh linked 2026-12-30T12:00:00Z); ln -s "$b" "$work/bundle-link"
+expect accept "ingest of a bundle reached through a symlink" "$ingest" "$work/bundle-link" "$pub" "$work/ingest-link-dir"
+[[ -d "$work/ingest-link-dir/bundle" && ! -L "$work/ingest-link-dir/bundle" ]] ||
+  { echo "FAIL  the ingest copy is a symlink to the media"; fails=$((fails + 1)); }
+
+cp "$CLAVIS_TRANSFER_STATE/last-accepted" "$work/state.good"
+printf 'garbage\n' >"$CLAVIS_TRANSFER_STATE/last-accepted"
+b=$(fresh afterbad 2026-12-31T12:00:00Z)
+expect reject:"malformed" "ingest fails closed on a damaged replay record" "$ingest" "$b" "$pub" "$work/ingest-badstate"
 rm -rf "$CLAVIS_TRANSFER_STATE"  # the cases below test other checks
 
 b=$(fresh modified); echo tampered >>"$b/wheels/demo-1.0-py3-none-any.whl"
@@ -129,7 +139,20 @@ b=$(fresh dup); sed -n 1p "$b/SHA256SUMS" >>"$b/SHA256SUMS"
 openssl dgst -sha256 -sign "$work/key/transfer-key.pem" -out "$b/SHA256SUMS.sig" "$b/SHA256SUMS"
 expect reject:"duplicate paths" "a duplicate line in signed SHA256SUMS" "$verify" "$b" "$pub"
 
-b=$(fresh nokeyid); printf '{"commit":"0123abcd","created":"2026-12-28T12:00:00Z"}\n' >"$b/bundle.json"; sign "$b"
+# A relative key path must not resolve inside the bundle, where an attacker
+# can place a decoy key with the same name and sign with it.
+mkdir -p "$work/kd"; cp "$pub" "$work/kd/trusted.pub.pem"
+b=$(fresh decoy)
+cp "$work/other/transfer-key.pub.pem" "$b/trusted.pub.pem"
+other_id=$(openssl pkey -pubin -in "$work/other/transfer-key.pub.pem" -outform DER | sha | cut -c1-64)
+printf '{"commit":"%s","created":"2026-12-28T12:00:00Z","key_id":"%s"}\n' "$COMMIT" "$other_id" >"$b/bundle.json"
+sign "$b"; openssl dgst -sha256 -sign "$work/other/transfer-key.pem" -out "$b/SHA256SUMS.sig" "$b/SHA256SUMS"
+expect reject:"signature does not verify" "relative key path with a decoy key in the bundle" \
+  bash -c 'cd "$1" && "$2" "$3" trusted.pub.pem' _ "$work/kd" "$verify" "$b"
+expect reject:"signature does not verify" "ingest with a relative key path and a decoy" \
+  bash -c 'cd "$1" && "$2" "$3" trusted.pub.pem "$4"' _ "$work/kd" "$ingest" "$b" "$work/ingest-decoy"
+
+b=$(fresh nokeyid); printf '{"commit":"%s","created":"2026-12-28T12:00:00Z"}\n' "$COMMIT" >"$b/bundle.json"; sign "$b"
 expect reject:"key_id" "bundle.json without the signing key id" "$verify" "$b" "$pub"
 
 b=$(fresh linkintar)

@@ -8,8 +8,8 @@
 #   <out>/bundle/           the verified copy of the bundle
 #   <out>/context/          the source tree at the bundle's commit
 #   <out>/context/airgap/   rpms/, wheels/ and vendor/ for the hermetic build
-#   <out>/.verified         SHA-256 of SHA256SUMS and of the unpacked context;
-#                           transfer/publish.sh refuses to run without a match
+#   <out>/.verified         SHA-256 of the accepted SHA256SUMS; publish.sh
+#                           publishes only that bundle, unpacked again
 #
 # Replay guard: the high side records the last accepted bundle in
 # $CLAVIS_TRANSFER_STATE (default ~/.local/state/clavis-transfer). A bundle
@@ -20,16 +20,17 @@ set -euo pipefail
 
 [[ $# -eq 3 ]] || { echo "usage: $0 <bundle-dir> <trusted-public-key.pem> <out-dir>" >&2; exit 2; }
 SRC=$1
-PUBKEY=$2
 OUT=$3
 here=$(cd "$(dirname "$0")" && pwd)
-STATE=${CLAVIS_TRANSFER_STATE:-$HOME/.local/state/clavis-transfer}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 reject() { echo "REJECTED: $*" >&2; exit 1; }
 # shellcheck source=transfer/lib.sh
 . "$here/lib.sh"
+PUBKEY=$(abspath "$2") || die "cannot read public key: $2"
 [[ -d "$SRC" ]] || die "no such bundle dir: $SRC"
+# Copy the directory the path resolves to, never a symlink to it.
+SRC=$(cd "$SRC" && pwd -P)
 [[ ! -e "$OUT" ]] || die "$OUT exists; choose a new directory"
 
 # Only the top directory is private: the files inside keep ordinary modes,
@@ -40,56 +41,28 @@ mkdir -m 0700 "$OUT"
 umask 022
 complete=false
 # A rejected or half-unpacked bundle leaves nothing behind.
-trap '[[ $complete == true ]] || rm -rf "$OUT"' EXIT
+trap '[[ $complete == true ]] || { chmod -R u+rwX "$OUT" 2>/dev/null; rm -rf "$OUT"; }' EXIT
 BUNDLE=$OUT/bundle
-# -P copies symlinks as symlinks, so verify-bundle.sh sees and rejects them.
-cp -RP "$SRC" "$BUNDLE"
+mkdir "$BUNDLE"
+# -P copies symlinks inside the bundle as symlinks, so verify-bundle.sh sees
+# and rejects them.
+cp -RP "$SRC/." "$BUNDLE/"
 "$here/verify-bundle.sh" "$BUNDLE" "$PUBKEY"
 
-json() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" "$BUNDLE/bundle.json"; }
-created=$(json created)
-commit=$(json commit)
+created=$(bundle_field "$BUNDLE" created)
+commit=$(bundle_field "$BUNDLE" commit)
 sums=$(sha "$BUNDLE/SHA256SUMS" | cut -c1-64)
 [[ "$created" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
   reject "bundle.json has no creation time"
-if [[ -f "$STATE/last-accepted" ]]; then
-  read -r last_created last_commit last_sums <"$STATE/last-accepted"
-  if [[ "$sums" != "$last_sums" && ! "$created" > "$last_created" ]]; then
-    reject "bundle created $created is not newer than the last accepted bundle ($last_created, commit $last_commit)"
-  fi
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || reject "bundle.json has no 40-hex commit"
+if read_state && [[ "$sums" != "$last_sums" && ! "$created" > "$last_created" ]]; then
+  reject "bundle created $created is not newer than the last accepted bundle ($last_created, commit $last_commit)"
 fi
 
-# Archive members must stay inside the target directory: no absolute paths, no
-# "..", nothing but regular files and directories, and no setuid, setgid or
-# sticky bits.
-check_tar() { # <archive> <required-prefix or "">
-  local bad
-  bad=$(tar -tvf "$1" | awk '$1 !~ /^[-d]/ || $1 ~ /[sStT]/' | head -3 || true)
-  [[ -z "$bad" ]] || reject "$1 holds a link, special file or setuid bit: $bad"
-  bad=$(tar -tf "$1" | grep -E '^/|(^|/)\.\.(/|$)' | head -3 || true)
-  [[ -z "$bad" ]] || reject "$1 holds an unsafe path: $bad"
-  if [[ -n "$2" ]]; then
-    bad=$(tar -tf "$1" | grep -v "^$2" | head -3 || true)
-    [[ -z "$bad" ]] || reject "$1 holds a path outside $2: $bad"
-  fi
-}
-check_tar "$BUNDLE/source.tar" ""
-check_tar "$BUNDLE/crates.tar" "vendor/"
-
 ctx=$OUT/context
-mkdir -p "$ctx"
-# -o: files belong to the user running ingest, not the owner in the archive.
-tar -xof "$BUNDLE/source.tar" -C "$ctx"
-[[ -f "$ctx/airgap/README.md" ]] || reject "source tree has no airgap/ directory"
-mkdir -p "$ctx/airgap/rpms" "$ctx/airgap/wheels"
-cp "$BUNDLE"/rpms/*.rpm "$ctx/airgap/rpms/"
-cp "$BUNDLE"/wheels/* "$ctx/airgap/wheels/"
-tar -xof "$BUNDLE/crates.tar" -C "$ctx/airgap"
-
-printf '%s %s\n' "$sums" "$(context_sum "$ctx")" >"$OUT/.verified"
-
-mkdir -p "$STATE"
-printf '%s %s %s\n' "$created" "$commit" "$sums" >"$STATE/last-accepted"
+unpack_context "$BUNDLE" "$ctx"
+printf '%s\n' "$sums" >"$OUT/.verified"
+write_state "$created" "$commit" "$sums"
 complete=true
 
 echo "context: $ctx"

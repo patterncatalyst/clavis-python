@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # High side: publish an ingested bundle to the cluster. Reads only the
 # verified copy that ingest-bundle.sh left in <ingest-out-dir>: it re-verifies
-# that copy and refuses to run unless SHA256SUMS and the unpacked context still
-# match <ingest-out-dir>/.verified.
+# that copy, refuses to run unless it is the bundle ingest accepted last
+# (<ingest-out-dir>/.verified and the replay state), and unpacks the context
+# again from it.
 #
 #   1. base images -> clavis-transfer/<name>, copied by digest from the bundle
 #   2. the context (source + airgap/) -> clavis-transfer/clavis-python-source,
@@ -20,22 +21,31 @@ set -euo pipefail
 
 [[ $# -eq 2 ]] || { echo "usage: $0 <ingest-out-dir> <trusted-public-key.pem>" >&2; exit 2; }
 IN=$1
-PUBKEY=$2
-BUNDLE=$IN/bundle
-CTX=$IN/context
-here=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=transfer/lib.sh
-. "$here/lib.sh"
 NS=clavis-transfer
 INTERNAL=image-registry.openshift-image-registry.svc:5000
+here=$(cd "$(dirname "$0")" && pwd)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
+reject() { echo "REJECTED: $*" >&2; exit 1; }
+# shellcheck source=transfer/lib.sh
+. "$here/lib.sh"
 for tool in oc skopeo buildah jq; do command -v "$tool" >/dev/null || die "$tool not found"; done
-[[ -f "$IN/.verified" && -d "$CTX/airgap/rpms" ]] || die "run transfer/ingest-bundle.sh first"
+PUBKEY=$(abspath "$2") || die "cannot read public key: $2"
+[[ -d "$IN" && ! -L "$IN" && -f "$IN/.verified" ]] || die "run transfer/ingest-bundle.sh first"
+IN=$(cd "$IN" && pwd -P)
+BUNDLE=$IN/bundle
+# Only the ingesting user may have changed <ingest-out-dir> since ingest.
+[[ -O "$IN" && "$(ls -ld "$IN" | cut -c1-10)" == drwx------ ]] ||
+  die "$IN must be a mode 0700 directory you own, as ingest-bundle.sh left it"
+[[ -d "$BUNDLE" && ! -L "$BUNDLE" ]] || die "$BUNDLE is missing"
 "$here/verify-bundle.sh" "$BUNDLE" "$PUBKEY" >/dev/null
-read -r want_sums want_ctx <"$IN/.verified"
-[[ "$(sha "$BUNDLE/SHA256SUMS" | cut -c1-64)" == "$want_sums" ]] || die "$BUNDLE is not the bundle ingest verified"
-[[ "$(context_sum "$CTX")" == "$want_ctx" ]] || die "$CTX changed after ingest; ingest the bundle again"
+sums=$(sha "$BUNDLE/SHA256SUMS" | cut -c1-64)
+[[ "$sums" == "$(cat "$IN/.verified")" ]] || die "$BUNDLE is not the bundle ingest verified"
+# Publish only the most recently accepted bundle, so an older ingest
+# directory cannot be published after a newer bundle was accepted.
+read_state || die "no accepted bundle recorded in $STATE; run transfer/ingest-bundle.sh"
+[[ "$sums" == "$last_sums" ]] ||
+  die "$IN holds an older bundle than the last accepted one ($last_created, commit $last_commit)"
 token=$(oc whoami -t 2>/dev/null) || die "the oc session has no token; log in with oc login (a client-certificate kubeconfig has none)"
 oc get namespace "$NS" >/dev/null || die "namespace $NS is missing; apply clavis-gitops infrastructure/"
 route=$(oc get route default-route -n openshift-image-registry -o jsonpath='{.spec.host}' 2>/dev/null) ||
@@ -46,6 +56,13 @@ commit=$(jq -r .commit "$BUNDLE/bundle.json")
 tmp=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/clavis-publish.XXXXXX")
 trap 'rm -rf "$tmp"; buildah rm "${ctr:-}" >/dev/null 2>&1 || true' EXIT
 chmod 0700 "$tmp"
+# The published context is unpacked again from the verified bundle, so
+# nothing changed in <ingest-out-dir>/context after ingest reaches the image.
+CTX=$IN/.publish-context
+umask 022  # the build reads the context as another user ID
+rm -rf "$CTX"
+trap 'rm -rf "$tmp" "$CTX"; buildah rm "${ctr:-}" >/dev/null 2>&1 || true' EXIT
+unpack_context "$BUNDLE" "$CTX"
 # Trust the route's certificate through the cluster's public ingress CA bundle.
 mkdir "$tmp/certs"
 oc get configmap default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' >"$tmp/certs/ingress-ca.crt"

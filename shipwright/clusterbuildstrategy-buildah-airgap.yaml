@@ -26,7 +26,7 @@
 #   credential and pulls the approved bases. `build` has no registry
 #   credential: it runs buildah inside new user, network and mount
 #   namespaces and covers every credential path in the pod (the service
-#   account token, Tekton's copied credentials, Shipwright's pull secret)
+#   account token, Tekton's copied credentials, any secret Shipwright mounts)
 #   with an empty tmpfs first. RUN steps execute sdist and build.rs code as
 #   root; they get no network, buildah drops CAP_SYS_PTRACE so other
 #   processes' roots and environments are unreadable, and a step that escaped
@@ -186,7 +186,8 @@ spec:
           unset REGISTRY_AUTH_FILE DOCKER_CONFIG
           unshare --user --net --mount --map-users=0:0:65536 --map-groups=0:0:65536 -- \
             bash -euo pipefail -c '
-              for d in $CLAVIS_HIDE; do
+              # /workspace/shp-*: any secret Shipwright mounts for a source or push
+              for d in $CLAVIS_HIDE /workspace/shp-*; do
                 if [[ -d $d ]]; then mount -t tmpfs -o size=64k,mode=0700 clavis-hidden "$d"; fi
               done
               exec buildah --storage-driver="$STORAGE_DRIVER" build --pull=never \

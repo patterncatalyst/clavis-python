@@ -39,7 +39,10 @@ else
   echo "ERROR: sha256sum or shasum required" >&2; exit 1
 fi
 [[ -d "$BUNDLE" ]] || { echo "ERROR: no such bundle dir: $BUNDLE" >&2; exit 1; }
-[[ -r "$PUBKEY" ]] || { echo "ERROR: cannot read public key: $PUBKEY" >&2; exit 1; }
+[[ -f "$PUBKEY" && -r "$PUBKEY" ]] || { echo "ERROR: cannot read public key: $PUBKEY" >&2; exit 1; }
+# Resolve the key before entering the bundle: a relative path would otherwise
+# name a file the bundle itself supplies.
+PUBKEY="$(cd "$(dirname "$PUBKEY")" && pwd -P)/$(basename "$PUBKEY")"
 
 if [[ "$DRY_RUN" == true ]]; then
   echo "[dry-run] would verify $BUNDLE/SHA256SUMS.sig with $PUBKEY"
