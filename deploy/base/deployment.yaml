@@ -4,8 +4,11 @@ metadata:
   name: clavis-python
   labels:
     app.kubernetes.io/name: clavis-python
+    app.kubernetes.io/part-of: clavis
 spec:
-  replicas: 1
+  # The Rollout (rollout.yaml) owns the replica count and runs the pods; the
+  # Deployment is only its pod template.
+  replicas: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: clavis-python
@@ -13,7 +16,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: clavis-python
+        app.kubernetes.io/part-of: clavis
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -28,7 +33,7 @@ spec:
             - name: OTEL_SERVICE_NAME
               value: clavis-python
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://otel-collector.observability.svc:4318
+              value: http://otel-collector.clavis-observability.svc:4318
             - name: OTEL_EXPORTER_OTLP_PROTOCOL
               value: http/protobuf
           readinessProbe:
