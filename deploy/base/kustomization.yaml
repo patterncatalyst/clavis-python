@@ -4,8 +4,12 @@ resources:
   - deployment.yaml
   - service.yaml
   - route.yaml
-# The image is set BY DIGEST. Argo CD / the promotion step rewrites `digest`.
+  - rollout.yaml
+# The image is always addressed by digest. The high-side pipeline pushes to
+# clavis-highside; clavis-gitops argocd/applications/clavis-python.yaml sets the
+# promoted digest, so this placeholder never reaches the cluster.
 images:
   - name: clavis-python
-    newName: registry.internal.example/clavis/clavis-python
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER
+    newName: image-registry.openshift-image-registry.svc:5000/clavis-highside/clavis-python
+    # PLACEHOLDER (all zeros): Argo CD's kustomize.images sets the real digest.
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
