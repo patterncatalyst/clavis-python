@@ -21,7 +21,7 @@
 #   The runtime check is GET /crypto-selftest (libcrypto path + version).
 
 # ── Stage 1: build (needs a compiler and Rust; never shipped) ───────────────
-FROM registry.access.redhat.com/ubi10/ubi@sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552 AS build
+FROM registry.access.redhat.com/ubi10/ubi:latest AS build
 
 # AIRGAP=1 resolves every input from airgap/ in the build context, bind
 # mounted and never copied into a layer: rpms/, wheels/ (UV_FIND_LINKS) and
