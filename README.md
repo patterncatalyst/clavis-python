@@ -30,6 +30,14 @@ Local check: `scripts/verify-local.sh` (builds online, runs the container, probe
 
 The image builds locally with `cryptography` and `cffi` compiled against the system OpenSSL, and the site's module 11 quotes the runtime check of which libcrypto the process loads. On OpenShift Local the high-side namespace, its egress and ingress policies, the PyPI mirror and the admission policies are in place (clavis-gitops `infrastructure/verify-airgap.sh`). The air-gapped pipeline ran there from a verified transfer bundle: a hermetic build in the deny-egress namespace, a CycloneDX SBOM, a scan gate that failed the first run on base-image CVEs and passed after the base bump, and a Chains signature with gated provenance (the site's module 12). FIPS-mode behaviour needs a FIPS host.
 
+## Policy gate
+
+CI runs the platform policy from [clavis-gitops](https://github.com/patterncatalyst/clavis-gitops/tree/main/policy) at a pinned commit over every manifest, Containerfile and `uv.lock` here; the `policy-ok` check must pass before a merge. `.policy-ignore` lists the paths it skips (the local compose stack). To run it by hand with clavis-gitops checked out beside this repository (needs conftest, opa, yq and kubectl; `../clavis-gitops/policy/install-tools.sh ~/.local/bin` installs the first two):
+
+```bash
+../clavis-gitops/policy/check-repo.sh .
+```
+
 ## Pinned versions
 
 [`docs/SURVEY.md`](docs/SURVEY.md) records the tool, operator, and base-image pins this build uses.
